@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 import { CONTACT_EMAIL } from "@/lib/branding";
+import { readPendingPartnerRegistration } from "@/lib/pending-registration";
 
 function PageLoader() {
   return (
@@ -81,12 +82,29 @@ export function DashboardAuthGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!loading && configured && !user) {
       router.replace("/login");
+      return;
     }
-  }, [configured, loading, router, user]);
+    if (
+      !loading &&
+      configured &&
+      user &&
+      !isAffiliate &&
+      (!user.emailVerified || readPendingPartnerRegistration())
+    ) {
+      router.replace("/register");
+    }
+  }, [configured, isAffiliate, loading, router, user]);
 
   if (!configured) return <FirebaseSetup />;
   if (loading) return <PageLoader />;
   if (!user) return <PageLoader />;
+  // Finish email verification / invite claim on /register before blocking.
+  if (
+    !isAffiliate &&
+    (!user.emailVerified || readPendingPartnerRegistration())
+  ) {
+    return <PageLoader />;
+  }
   // Wait for profile load; then require affiliate role
   if (!isAffiliate) {
     // profile null = Auth user without users/{uid} affiliate doc

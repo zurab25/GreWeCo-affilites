@@ -2,23 +2,45 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { Hexagon } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Hexagon, Mail } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/AuthContext";
+import {
+  getPendingPartnerRegistrationServerSnapshot,
+  getPendingPartnerRegistrationSnapshot,
+  parsePendingPartnerRegistration,
+  subscribePendingPartnerRegistration,
+} from "@/lib/pending-registration";
 
 export default function RegisterPage() {
-  const { user, loading, configured, isAffiliate, signUp } = useAuth();
+  const {
+    user,
+    loading,
+    configured,
+    isAffiliate,
+    signUp,
+    completePartnerRegistration,
+    resendVerificationEmail,
+    logout,
+  } = useAuth();
   const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const pendingRaw = useSyncExternalStore(
+    subscribePendingPartnerRegistration,
+    getPendingPartnerRegistrationSnapshot,
+    getPendingPartnerRegistrationServerSnapshot
+  );
+  const pending = parsePendingPartnerRegistration(pendingRaw);
 
   useEffect(() => {
     if (!loading && configured && user && isAffiliate) {
@@ -26,15 +48,64 @@ export default function RegisterPage() {
     }
   }, [configured, isAffiliate, loading, router, user]);
 
-  async function onSubmit(e: React.FormEvent) {
+  const awaitingVerification = Boolean(
+    user && !isAffiliate && (!user.emailVerified || pending)
+  );  async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfo(null);
     setBusy(true);
     try {
-      await signUp(email, password, displayName, inviteCode);
+      const result = await signUp(email, password, displayName, inviteCode);
+      if (result.status === "pending_email_verification") {
+        setInfo(`We sent a verification link to ${result.email}.`);
+        return;
+      }
       router.replace("/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onConfirmVerified() {
+    setError(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      await completePartnerRegistration(
+        pending ?? {
+          inviteCode: inviteCode.trim(),
+          displayName: displayName.trim(),
+          email: (user?.email ?? email).trim(),
+        }
+      );
+      router.replace("/dashboard");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not activate your partner account."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onResend() {
+    setError(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      await resendVerificationEmail();
+      setInfo("Verification email sent again. Check your inbox.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not resend the verification email."
+      );
     } finally {
       setBusy(false);
     }
@@ -63,6 +134,80 @@ export default function RegisterPage() {
     );
   }
 
+  if (awaitingVerification) {
+    const shownEmail = pending?.email ?? user?.email ?? email;
+    return (
+      <Card className="w-full max-w-md border-[#3DFF8F]/15 shadow-[0_0_60px_-20px_rgba(61,255,143,0.35)]">
+        <CardHeader className="items-center text-center">
+          <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl border border-[#3DFF8F]/35 bg-[#3DFF8F]/10 text-[#3DFF8F]">
+            <Mail className="h-6 w-6" aria-hidden />
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            Verify your email
+          </h1>
+          <CardDescription>
+            Your partner account stays inactive until you confirm{" "}
+            <span className="font-mono text-zinc-300">{shownEmail}</span>. A
+            valid invite alone is not enough.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {info ? (
+            <p className="rounded-lg border border-[#3DFF8F]/25 bg-[#3DFF8F]/10 px-3 py-2 text-xs text-[#b8ffd4]">
+              {info}
+            </p>
+          ) : (
+            <p className="rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-zinc-400">
+              Open the verification link we sent, then continue here. Your invite
+              is claimed only after the email is verified.
+            </p>
+          )}
+          {!pending ? (
+            <Input
+              name="inviteCode"
+              label="Invite code"
+              autoComplete="off"
+              placeholder="Your invite code"
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)}
+              required
+              hint="Needed to finish activation after you verify."
+            />
+          ) : null}
+          {error ? (
+            <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {error}
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            disabled={busy || (!pending && !inviteCode.trim())}
+            onClick={() => void onConfirmVerified()}
+            className="w-full"
+          >
+            {busy ? "Checking…" : "I've verified my email"}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void onResend()}
+            className="w-full"
+          >
+            Resend verification email
+          </Button>
+          <button
+            type="button"
+            className="mt-2 text-center text-xs text-zinc-500 underline-offset-4 hover:text-zinc-300 hover:underline"
+            onClick={() => void logout()}
+          >
+            Sign out
+          </button>
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     <Card className="w-full max-w-md border-[#3DFF8F]/15 shadow-[0_0_60px_-20px_rgba(61,255,143,0.35)]">
       <CardHeader className="items-center text-center">
@@ -71,9 +216,8 @@ export default function RegisterPage() {
         </div>
         <h1 className="text-xl font-semibold tracking-tight text-white">Join GreWeCo Affiliates</h1>
         <CardDescription>
-          Invite-only access. You get a referral code for Arena links (
-          <code className="font-mono text-zinc-400">?aff=</code>) and appear on the partner
-          leaderboard when your role is affiliate.
+          Invite-only access. After you create an account we email a verification
+          link — your partner profile activates only once that address is confirmed.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -107,6 +251,7 @@ export default function RegisterPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
+            hint="Must be an address you can verify."
           />
           <Input
             name="password"
