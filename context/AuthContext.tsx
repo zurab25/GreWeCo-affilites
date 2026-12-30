@@ -169,6 +169,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
         return;
       }
+      // Hold the gate until the profile resolves, or affiliates briefly see
+      // the "access required" notice after signing in.
+      setLoading(true);
       try {
         const p = await loadUserProfile(
           nextUser.uid,
@@ -307,6 +310,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             e.message.includes("valid email"))
         ) {
           throw e;
+        }
+        // The server may have committed before the response was lost. Deleting
+        // the account then would strand a registered partner and a used invite.
+        const saved = await getDoc(doc(clients.db, "users", uid)).catch(
+          () => null
+        );
+        if (saved?.exists()) {
+          setProfile(mapUserProfile(saved.data(), displayName));
+          return;
         }
         try {
           await deleteUser(cred.user);

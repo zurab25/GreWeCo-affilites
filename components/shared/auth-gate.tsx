@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
@@ -63,13 +62,10 @@ function NotAffiliateNotice() {
           href={`mailto:${CONTACT_EMAIL}`}
         >
           {CONTACT_EMAIL}
-        </a>{" "}
-        or register with a partner invite.
+        </a>
+        .
       </p>
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-        <Link href="/register">
-          <Button type="button">Register with invite</Button>
-        </Link>
         <Button type="button" variant="secondary" onClick={() => void logout()}>
           Sign out
         </Button>

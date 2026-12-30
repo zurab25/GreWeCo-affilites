@@ -23,7 +23,7 @@ function friendlyAuthError(err: unknown): string {
 }
 
 export default function LoginPage() {
-  const { user, loading, configured, isAffiliate, signIn } = useAuth();
+  const { user, loading, configured, signIn } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -31,10 +31,10 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!loading && configured && user && isAffiliate) {
+    if (!loading && configured && user) {
       router.replace("/dashboard");
     }
-  }, [configured, isAffiliate, loading, router, user]);
+  }, [configured, loading, router, user]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();

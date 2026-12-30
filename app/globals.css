@@ -77,7 +77,7 @@
   opacity: 0.18;
   background-image:
     linear-gradient(rgba(255, 255, 255, 0.034) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 143, 0.034) 1px, transparent 1px);
+    linear-gradient(90deg, rgba(255, 255, 255, 0.034) 1px, transparent 1px);
   background-size: 56px 56px;
   mask-image: radial-gradient(ellipse 85% 65% at 50% 18%, black, transparent);
 }

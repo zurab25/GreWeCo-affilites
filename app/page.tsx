@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 
 export default function Home() {
-  const { user, loading, configured, isAffiliate } = useAuth();
+  const { user, loading, configured } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -15,11 +15,10 @@ export default function Home() {
       return;
     }
     if (!loading) {
-      if (user && isAffiliate) router.replace("/dashboard");
-      else if (user) router.replace("/login");
+      if (user) router.replace("/dashboard");
       else router.replace("/login");
     }
-  }, [configured, isAffiliate, loading, router, user]);
+  }, [configured, loading, router, user]);
 
   return (
     <div className="relative z-[1] flex min-h-screen flex-col items-center justify-center gap-3">
