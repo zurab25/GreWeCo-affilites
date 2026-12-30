@@ -49,21 +49,6 @@ function AnalyticsSkeleton() {
   );
 }
 
-function MiniSparkline() {
-  return (
-    <svg viewBox="0 0 100 50" className="h-28 w-full text-[#3DFF8F]/80" aria-hidden>
-      <polyline
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        points="0,38 10,34 20,30 30,28 40,22 50,24 60,16 70,18 80,12 90,10 100,6"
-      />
-    </svg>
-  );
-}
-
 type MetricsBlockProps = {
   clicks: number;
   conversions: number;
@@ -74,7 +59,6 @@ function MetricsBlock({ clicks, conversions }: MetricsBlockProps) {
     clicks > 0 ? Math.round((conversions / clicks) * 1000) / 10 : 0;
   return (
     <div className="space-y-4">
-      <MiniSparkline />
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Total clicks</p>

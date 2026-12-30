@@ -1,4 +1,4 @@
-import { forwardRef, type InputHTMLAttributes } from "react";
+import { forwardRef, useId, type InputHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -6,7 +6,8 @@ export const Input = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement> & { label?: string; hint?: string; error?: string }
 >(function Input({ className, label, hint, error, id, ...props }, ref) {
-  const autoId = id ?? props.name;
+  const generatedId = useId();
+  const autoId = id ?? props.name ?? generatedId;
   return (
     <div className="flex w-full flex-col gap-1.5">
       {label ? (
