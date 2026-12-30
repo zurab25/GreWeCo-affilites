@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { email, displayName, inviteCode, idToken } = body;
+  const { displayName, inviteCode, idToken } = body;
   const trimmedCode = inviteCode.trim();
 
   if (!trimmedCode) {
@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
   const db = getAdminFirestore();
 
   let uid: string;
+  let email: string;
   try {
     const decoded = await auth.verifyIdToken(idToken);
 
@@ -78,6 +79,8 @@ export async function POST(request: NextRequest) {
     }
 
     uid = decoded.uid;
+    // The token is authoritative; the body email is caller-controlled.
+    email = decoded.email ?? "";
   } catch (e) {
     console.error("Token verification failed:", e);
     return NextResponse.json(
@@ -116,6 +119,7 @@ export async function POST(request: NextRequest) {
     const result = await db.runTransaction(async (transaction) => {
       const existingUser = await transaction.get(userRef);
       const existingInvite = await transaction.get(inviteDoc.ref);
+      const existingProfile = await transaction.get(affiliateProfilesRef);
 
       if (!existingInvite.exists) {
         throw new Error("INVITE_NOT_FOUND");
@@ -160,7 +164,9 @@ export async function POST(request: NextRequest) {
         },
       };
 
-      transaction.set(affiliateProfilesRef, affiliateProfileData);
+      if (!existingProfile.exists) {
+        transaction.set(affiliateProfilesRef, affiliateProfileData);
+      }
 
       if (merge.isCreate) {
         transaction.set(userRef, {

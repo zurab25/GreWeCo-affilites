@@ -6,6 +6,8 @@
 export type ExistingUserFields = {
   role?: unknown;
   referralId?: unknown;
+  displayName?: unknown;
+  email?: unknown;
 };
 
 export function readExistingRole(data: ExistingUserFields): string | null {
@@ -57,9 +59,13 @@ export function buildPartnerUserUpdates(options: {
   if (options.existing) {
     const userUpdates: Record<string, unknown> = {
       affiliateProfileId: options.affiliateProfileId,
-      displayName: options.displayName,
-      email: options.email,
     };
+    if (!options.existing.displayName) {
+      userUpdates.displayName = options.displayName;
+    }
+    if (!options.existing.email) {
+      userUpdates.email = options.email;
+    }
     if (!existingRole) {
       userUpdates.role = "affiliate";
     }

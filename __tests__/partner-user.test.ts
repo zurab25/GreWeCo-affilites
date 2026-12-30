@@ -39,7 +39,12 @@ describe("partner-user merge helpers", () => {
 
   it("preserves existing Arena company role and referralId", () => {
     const merge = buildPartnerUserUpdates({
-      existing: { role: "company", referralId: "COMPANY1" },
+      existing: {
+        role: "company",
+        referralId: "COMPANY1",
+        displayName: "Original",
+        email: "original@example.com",
+      },
       displayName: "Company Co",
       email: "company@example.com",
       generateReferralId: () => "SHOULDNOT",
@@ -51,6 +56,8 @@ describe("partner-user merge helpers", () => {
     expect(merge.referralId).toBe("COMPANY1");
     expect(merge.userUpdates.role).toBeUndefined();
     expect(merge.userUpdates.referralId).toBeUndefined();
+    expect(merge.userUpdates.displayName).toBeUndefined();
+    expect(merge.userUpdates.email).toBeUndefined();
     expect(merge.userUpdates.affiliateProfileId).toBe("uid-company");
   });
 

@@ -127,22 +127,51 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     });
   });
 
-  it("preserves company role and referralId on partner-registration merge", async () => {
-    const { buildPartnerUserUpdates } = await import("@/lib/partner-user");
-    const existing = (
-      await db.collection("users").doc(companyUid).get()
-    ).data()!;
-    const merge = buildPartnerUserUpdates({
-      existing,
-      displayName: "Should Not Overwrite",
-      email: "x@example.com",
-      generateReferralId: () => "NEWID999",
-      affiliateProfileId: companyUid,
+  it("partner-registration route leaves an existing company account intact", async () => {
+    const before = (await db.collection("users").doc(companyUid).get()).data()!;
+    const profile = { referralId: "KEEPCOMP", earnings: { paidOut: 42 } };
+    await db.collection("affiliateProfiles").doc(companyUid).set(profile);
+    const code = `INVITE-CO-${runId}`;
+    await db.collection("invites").doc(code).set({ id: code, used: false });
+
+    const token = await auth.createCustomToken(companyUid);
+    const tokenRes = await fetch(
+      `http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token, returnSecureToken: true }),
+      }
+    );
+    const { idToken } = (await tokenRes.json()) as { idToken: string };
+
+    const { POST } = await import("@/app/api/partner-registration/route");
+    const res = await POST(
+      new Request("http://localhost/api/partner-registration", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "attacker@example.com",
+          displayName: "Should Not Overwrite",
+          inviteCode: code,
+          idToken,
+        }),
+      }) as never
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      role: "company",
+      referralId: "KEEPCOMP",
+      dashboardReady: false,
     });
-    expect(merge.role).toBe("company");
-    expect(merge.referralId).toBe("KEEPCOMP");
-    expect(merge.userUpdates.role).toBeUndefined();
-    expect(merge.userUpdates.referralId).toBeUndefined();
+
+    const after = (await db.collection("users").doc(companyUid).get()).data()!;
+    expect(after).toEqual({ ...before, affiliateProfileId: companyUid });
+    const profileAfter = await db
+      .collection("affiliateProfiles")
+      .doc(companyUid)
+      .get();
+    expect(profileAfter.data()).toEqual(profile);
   });
 
   it("code_check returns success + valid + affiliateId", async () => {
