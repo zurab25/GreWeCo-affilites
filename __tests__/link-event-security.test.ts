@@ -463,20 +463,13 @@ describe("partner-registration role/referralId preservation", () => {
 });
 
 describe("Email Verification Requirement", () => {
-  function isEmailVerified(decoded: { email_verified?: boolean }): boolean {
-    return decoded.email_verified === true;
-  }
-
-  it("should accept email_verified: true", () => {
-    expect(isEmailVerified({ email_verified: true })).toBe(true);
-  });
-
-  it("should reject email_verified: false", () => {
-    expect(isEmailVerified({ email_verified: false })).toBe(false);
-  });
-
-  it("should reject missing email_verified", () => {
-    expect(isEmailVerified({})).toBe(false);
+  it("is enforced by isIdTokenEmailVerified for partner-registration", async () => {
+    const { isIdTokenEmailVerified } = await import(
+      "@/lib/email-verification"
+    );
+    expect(isIdTokenEmailVerified({ email_verified: true })).toBe(true);
+    expect(isIdTokenEmailVerified({ email_verified: false })).toBe(false);
+    expect(isIdTokenEmailVerified({})).toBe(false);
   });
 });
 

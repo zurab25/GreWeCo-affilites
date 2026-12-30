@@ -277,18 +277,8 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     expect(data2.duplicate || data2.alreadyExists).toBe(true);
   });
 
-  it("partner-registration creates affiliate-only users via Admin merge", async () => {
-    const newUid = `e2e-reg-${Date.now()}`;
-    const email = `reg-${Date.now()}@example.com`;
-    await auth.createUser({
-      uid: newUid,
-      email,
-      password: "test-pass-123",
-      displayName: "Fresh Partner",
-      emailVerified: true,
-    });
-    const token = await auth.createCustomToken(newUid);
-
+  async function idTokenFor(uid: string): Promise<string> {
+    const token = await auth.createCustomToken(uid);
     const tokenRes = await fetch(
       `http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake-api-key`,
       {
@@ -299,6 +289,100 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     );
     const tokenJson = (await tokenRes.json()) as { idToken?: string };
     expect(tokenJson.idToken).toBeTruthy();
+    return tokenJson.idToken!;
+  }
+
+  it("invite-check accepts a fresh invite and rejects a used one without claiming", async () => {
+    const fresh = `INVITE-CHECK-${Date.now()}`;
+    await db.collection("invites").doc(`invite-${fresh}`).set({
+      id: fresh,
+      used: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    const used = `INVITE-CHECK-USED-${Date.now()}`;
+    await db.collection("invites").doc(`invite-${used}`).set({
+      id: used,
+      used: true,
+      usedBy: "someone",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    const { POST } = await import("@/app/api/invite-check/route");
+    const ok = await POST(
+      new Request("http://localhost/api/invite-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: fresh }),
+      }) as never
+    );
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ valid: true });
+
+    const blocked = await POST(
+      new Request("http://localhost/api/invite-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: used }),
+      }) as never
+    );
+    expect(blocked.status).toBe(400);
+    expect(await blocked.json()).toMatchObject({ code: "INVITE_USED" });
+
+    const freshSnap = await db.collection("invites").doc(`invite-${fresh}`).get();
+    expect(freshSnap.data()?.used).toBe(false);
+  });
+
+  it("partner-registration rejects an unverified email even with a valid invite", async () => {
+    const newUid = `e2e-unverified-${Date.now()}`;
+    const email = `unverified-${Date.now()}@example.com`;
+    await auth.createUser({
+      uid: newUid,
+      email,
+      password: "test-pass-123",
+      displayName: "Unverified Partner",
+      emailVerified: false,
+    });
+
+    const freshInvite = `INVITE-UNVER-${Date.now()}`;
+    await db.collection("invites").doc(`invite-${freshInvite}`).set({
+      id: freshInvite,
+      used: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    const { POST } = await import("@/app/api/partner-registration/route");
+    const res = await POST(
+      new Request("http://localhost/api/partner-registration", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email,
+          displayName: "Unverified Partner",
+          inviteCode: freshInvite,
+          idToken: await idTokenFor(newUid),
+        }),
+      }) as never
+    );
+    const data = await res.json();
+    expect(res.status).toBe(401);
+    expect(data.code).toBe("EMAIL_NOT_VERIFIED");
+
+    const inviteSnap = await db.collection("invites").doc(`invite-${freshInvite}`).get();
+    expect(inviteSnap.data()?.used).toBe(false);
+    const userSnap = await db.collection("users").doc(newUid).get();
+    expect(userSnap.exists).toBe(false);
+  });
+
+  it("partner-registration activates only after email_verified", async () => {
+    const newUid = `e2e-reg-${Date.now()}`;
+    const email = `reg-${Date.now()}@example.com`;
+    await auth.createUser({
+      uid: newUid,
+      email,
+      password: "test-pass-123",
+      displayName: "Fresh Partner",
+      emailVerified: false,
+    });
 
     const freshInvite = `INVITE-REG-${Date.now()}`;
     await db.collection("invites").doc(`invite-${freshInvite}`).set({
@@ -308,17 +392,35 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     });
 
     const { POST } = await import("@/app/api/partner-registration/route");
-    const req = new Request("http://localhost/api/partner-registration", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email,
-        displayName: "Fresh Partner",
-        inviteCode: freshInvite,
-        idToken: tokenJson.idToken,
-      }),
-    });
-    const res = await POST(req as never);
+
+    const blocked = await POST(
+      new Request("http://localhost/api/partner-registration", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email,
+          displayName: "Fresh Partner",
+          inviteCode: freshInvite,
+          idToken: await idTokenFor(newUid),
+        }),
+      }) as never
+    );
+    expect(blocked.status).toBe(401);
+
+    await auth.updateUser(newUid, { emailVerified: true });
+
+    const res = await POST(
+      new Request("http://localhost/api/partner-registration", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email,
+          displayName: "Fresh Partner",
+          inviteCode: freshInvite,
+          idToken: await idTokenFor(newUid),
+        }),
+      }) as never
+    );
     const data = await res.json();
     expect(res.status).toBe(200);
     expect(data.success).toBe(true);

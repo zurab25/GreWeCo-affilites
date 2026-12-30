@@ -47,7 +47,7 @@ Suggested fields:
 - `usedBy` (string) — UID after registration (written by the app).
 - `usedAt` (timestamp) — optional.
 
-Registration goes through `POST /api/partner-registration`, which claims the invite in an Admin SDK transaction. Existing `users/{uid}` values such as `role` and `referralId` are preserved.
+Registration creates a Firebase Auth user, sends a verification email, then calls `POST /api/partner-registration` only after the address is verified. The route rejects unverified tokens (`EMAIL_NOT_VERIFIED`) and claims the invite in an Admin SDK transaction. Existing `users/{uid}` values such as `role` and `referralId` are preserved. A valid invite alone is not enough.
 
 ### `users`
 
@@ -75,7 +75,8 @@ The Firebase project is shared with Arena, and **Arena owns the Firestore rules 
 
 ## API routes
 
-- `POST /api/partner-registration` — claims an invite and creates the partner profile.
+- `POST /api/invite-check` — validates an invite without claiming it (signup pre-flight).
+- `POST /api/partner-registration` — claims an invite and creates the partner profile (requires `email_verified`).
 - `POST /api/link-event` — `code_check`, `click` and `conversion` events from Arena. See `DEPLOYMENT.md`.
 
 ## Cloud Functions
