@@ -332,6 +332,26 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     expect(freshSnap.data()?.used).toBe(false);
   });
 
+  it("invite-check limits repeated guesses from one address", async () => {
+    const { POST } = await import("@/app/api/invite-check/route");
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const res = await POST(
+        new Request("http://localhost/api/invite-check", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": "203.0.113.77",
+          },
+          body: JSON.stringify({ inviteCode: `GUESS-${i}` }),
+        }) as never
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 10)).toEqual(Array(10).fill(400));
+    expect(statuses[10]).toBe(429);
+  });
+
   it("partner-registration rejects an unverified email even with a valid invite", async () => {
     const newUid = `e2e-unverified-${Date.now()}`;
     const email = `unverified-${Date.now()}@example.com`;

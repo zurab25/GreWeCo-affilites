@@ -4,8 +4,8 @@ import { NextRequest } from "next/server";
 import {
   verifyHmacSignature,
   isTimestampValidSeconds,
-  getTrustedClientIp,
 } from "@/app/api/link-event/route";
+import { getTrustedClientIp } from "@/lib/rate-limit";
 
 const TEST_SECRET = "test-secret-key-for-hmac-verification-32bytes";
 const MAINNET_CLUSTERS = new Set(["mainnet-beta", "mainnet"]);

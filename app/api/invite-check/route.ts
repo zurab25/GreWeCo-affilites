@@ -1,9 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getAdminFirestore } from "@/lib/firebase-admin";
+import { checkRateLimit, getTrustedClientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 10;
+const rateLimitMap = new Map<string, { count: number; windowStart: number }>();
 
 type InviteCheckPayload = {
   inviteCode: string;
@@ -20,6 +25,25 @@ function isValidPayload(body: unknown): body is InviteCheckPayload {
  * Does not claim the invite.
  */
 export async function POST(request: NextRequest) {
+  // Unauthenticated, so limit how fast invite codes can be guessed.
+  if (
+    !checkRateLimit(
+      rateLimitMap,
+      getTrustedClientIp(request),
+      RATE_LIMIT_WINDOW_MS,
+      RATE_LIMIT_MAX
+    )
+  ) {
+    return NextResponse.json(
+      {
+        valid: false,
+        error: "Too many attempts. Please wait a minute and try again.",
+        code: "RATE_LIMITED",
+      },
+      { status: 429 }
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
