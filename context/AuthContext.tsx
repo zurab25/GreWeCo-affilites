@@ -11,12 +11,12 @@ import {
 } from "react";
 import {
   createUserWithEmailAndPassword,
-  deleteUser,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type User,
 } from "firebase/auth";
 import {
@@ -32,7 +32,6 @@ import { getFirebaseClients, isFirebaseConfigured } from "@/lib/firebase";
 import { isAffiliateRole } from "@/lib/partner-user";
 import {
   clearPendingPartnerRegistration,
-  readPendingPartnerRegistration,
   writePendingPartnerRegistration,
   type PendingPartnerRegistration,
 } from "@/lib/pending-registration";
@@ -62,10 +61,6 @@ export type UserProfile = {
   };
 };
 
-export type SignUpResult =
-  | { status: "complete" }
-  | { status: "pending_email_verification"; email: string };
-
 type AuthContextValue = {
   user: User | null;
   profile: UserProfile | null;
@@ -78,9 +73,9 @@ type AuthContextValue = {
     password: string,
     displayName: string,
     inviteCode: string
-  ) => Promise<SignUpResult>;
+  ) => Promise<void>;
   completePartnerRegistration: (
-    pending?: PendingPartnerRegistration
+    pending: PendingPartnerRegistration
   ) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   logout: () => Promise<void>;
@@ -162,6 +157,8 @@ async function loadUserProfile(
   return mapUserProfile(snap.data(), displayName);
 }
 
+class InviteError extends Error {}
+
 const INVITE_ERR = "Invalid or expired invite code";
 
 async function activatePartnerAccount(args: {
@@ -197,7 +194,7 @@ async function activatePartnerAccount(args: {
   const errorMessage = (errorData as { error?: string }).error;
 
   if (errorCode === "INVALID_INVITE" || errorCode === "INVITE_USED") {
-    throw new Error(errorMessage || INVITE_ERR);
+    throw new InviteError(errorMessage || INVITE_ERR);
   }
 
   if (errorCode === EMAIL_NOT_VERIFIED_CODE) {
@@ -212,9 +209,19 @@ async function activatePartnerAccount(args: {
   );
 }
 
-function verificationContinueUrl(): string | undefined {
-  if (typeof window === "undefined") return undefined;
-  return `${window.location.origin}/register`;
+async function sendVerification(user: User): Promise<void> {
+  try {
+    await sendEmailVerification(user, {
+      url: `${window.location.origin}/register`,
+    });
+  } catch (e) {
+    // Without an authorized domain Firebase rejects the return link. The email
+    // itself still works, so send it without one.
+    if ((e as { code?: string }).code !== "auth/unauthorized-continue-uri") {
+      throw e;
+    }
+    await sendEmailVerification(user);
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -282,7 +289,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password: string,
       displayName: string,
       inviteCode: string
-    ): Promise<SignUpResult> => {
+    ): Promise<void> => {
       const clients = getFirebaseClients();
       if (!clients) throw new Error("Firebase is not configured.");
 
@@ -328,114 +335,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw e instanceof Error ? e : new Error("Registration failed.");
       }
 
-      const pending: PendingPartnerRegistration = {
+      const name = displayName.trim();
+      writePendingPartnerRegistration({
         inviteCode: trimmed,
-        displayName: displayName.trim(),
-        email: (cred.user.email ?? email).trim(),
-      };
-      writePendingPartnerRegistration(pending);
+        displayName: name,
+        email: cred.user.email ?? email,
+      });
+      // Keeps the name available if the partner finishes on another device.
+      await updateProfile(cred.user, { displayName: name }).catch(() => {});
 
-      // Do not claim the invite until Firebase has verified the email.
-      if (!cred.user.emailVerified) {
-        try {
-          const continueUrl = verificationContinueUrl();
-          await sendEmailVerification(
-            cred.user,
-            continueUrl ? { url: continueUrl } : undefined
-          );
-        } catch (e) {
-          // Keep the Auth account so the partner can retry sending.
-          throw e instanceof Error
-            ? e
-            : new Error("Could not send the verification email.");
-        }
-        return {
-          status: "pending_email_verification",
-          email: pending.email,
-        };
-      }
-
-      const uid = cred.user.uid;
-      try {
-        const idToken = await cred.user.getIdToken(true);
-        await activatePartnerAccount({
-          uid,
-          email: cred.user.email,
-          displayName: pending.displayName,
-          inviteCode: pending.inviteCode,
-          idToken,
-        });
-        clearPendingPartnerRegistration();
-        await refreshProfile();
-        const snap = await getDoc(doc(clients.db, "users", uid));
-        if (snap.exists()) {
-          setProfile(mapUserProfile(snap.data(), pending.displayName));
-        }
-        return { status: "complete" };
-      } catch (e) {
-        if (
-          e instanceof Error &&
-          (e.message.includes("invite") ||
-            e.message.includes("Invite") ||
-            e.message.includes("Registration failed") ||
-            e.message.includes("verify") ||
-            e.message.includes("Verify") ||
-            e.message.includes("already registered") ||
-            e.message.includes("Password is too weak") ||
-            e.message.includes("valid email"))
-        ) {
-          // Keep the Auth user when email verification is still required.
-          if (e.message.toLowerCase().includes("verify")) {
-            throw e;
-          }
-          // Bad invite before activation — roll back the unused Auth account.
-          try {
-            await deleteUser(cred.user);
-          } catch {
-            // Best-effort cleanup
-          }
-          clearPendingPartnerRegistration();
-          throw e;
-        }
-        // The server may have committed before the response was lost. Deleting
-        // the account then would strand a registered partner and a used invite.
-        const saved = await getDoc(doc(clients.db, "users", uid)).catch(
-          () => null
-        );
-        if (saved?.exists()) {
-          clearPendingPartnerRegistration();
-          setProfile(mapUserProfile(saved.data(), pending.displayName));
-          return { status: "complete" };
-        }
-        try {
-          await deleteUser(cred.user);
-        } catch {
-          // Best-effort
-        }
-        clearPendingPartnerRegistration();
-        throw e instanceof Error
-          ? e
-          : new Error("Registration failed. Please try again.");
-      }
+      // The invite is claimed later, in completePartnerRegistration. If sending
+      // fails, the account stays so the partner can resend.
+      await sendVerification(cred.user);
     },
-    [refreshProfile]
+    []
   );
 
   const completePartnerRegistration = useCallback(
-    async (pendingOverride?: PendingPartnerRegistration) => {
+    async (pending: PendingPartnerRegistration) => {
       const clients = getFirebaseClients();
       if (!clients) throw new Error("Firebase is not configured.");
       const current = clients.auth.currentUser;
       if (!current) {
         throw new Error("Sign in again to finish partner registration.");
-      }
-
-      const pending =
-        pendingOverride ?? readPendingPartnerRegistration() ?? null;
-      if (!pending) {
-        throw new Error(
-          "Missing invite details. Enter your invite code again to finish registration."
-        );
       }
 
       await reload(current);
@@ -446,21 +368,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const idToken = await current.getIdToken(true);
-      await activatePartnerAccount({
-        uid: current.uid,
-        email: current.email,
-        displayName: pending.displayName,
-        inviteCode: pending.inviteCode,
-        idToken,
-      });
-      clearPendingPartnerRegistration();
-      await refreshProfile();
-      const snap = await getDoc(doc(clients.db, "users", current.uid));
-      if (snap.exists()) {
-        setProfile(mapUserProfile(snap.data(), pending.displayName));
+      let failure: unknown = null;
+      try {
+        await activatePartnerAccount({
+          uid: current.uid,
+          email: current.email,
+          displayName: pending.displayName,
+          inviteCode: pending.inviteCode,
+          idToken,
+        });
+      } catch (e) {
+        failure = e;
       }
+
+      // Read the profile even after a failure: an earlier attempt may have been
+      // saved with its response lost, and a retry then reports a used invite.
+      const snap = await getDoc(doc(clients.db, "users", current.uid)).catch(
+        () => null
+      );
+      const saved = snap?.exists()
+        ? mapUserProfile(snap.data(), pending.displayName)
+        : null;
+      if (failure && !isAffiliateRole(saved?.role)) {
+        // Drop the stored code so the page asks for another one.
+        if (failure instanceof InviteError) clearPendingPartnerRegistration();
+        throw failure;
+      }
+      clearPendingPartnerRegistration();
+      if (saved) setProfile(saved);
     },
-    [refreshProfile]
+    []
   );
 
   const resendVerificationEmail = useCallback(async () => {
@@ -473,11 +410,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (current.emailVerified) {
       return;
     }
-    const continueUrl = verificationContinueUrl();
-    await sendEmailVerification(
-      current,
-      continueUrl ? { url: continueUrl } : undefined
-    );
+    await sendVerification(current);
   }, []);
 
   const logout = useCallback(async () => {

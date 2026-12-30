@@ -49,6 +49,8 @@ Suggested fields:
 
 Registration creates a Firebase Auth user, sends a verification email, then calls `POST /api/partner-registration` only after the address is verified. The route rejects unverified tokens (`EMAIL_NOT_VERIFIED`) and claims the invite in an Admin SDK transaction. Existing `users/{uid}` values such as `role` and `referralId` are preserved. A valid invite alone is not enough.
 
+The address can be verified in another tab or on another device: a signed-in account without a profile is sent to `/register` to finish. For the email link to return there, the site domain must be listed under Firebase Authentication → Settings → Authorized domains.
+
 ### `users`
 
 Document ID = Firebase Auth UID.
@@ -75,7 +77,7 @@ The Firebase project is shared with Arena, and **Arena owns the Firestore rules 
 
 ## API routes
 
-- `POST /api/invite-check` — validates an invite without claiming it (signup pre-flight).
+- `POST /api/invite-check` — validates an invite without claiming it (signup pre-flight, 10 checks per minute per IP and instance).
 - `POST /api/partner-registration` — claims an invite and creates the partner profile (requires `email_verified`).
 - `POST /api/link-event` — `code_check`, `click` and `conversion` events from Arena. See `DEPLOYMENT.md`.
 

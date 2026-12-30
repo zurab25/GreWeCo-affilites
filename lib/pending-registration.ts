@@ -4,6 +4,7 @@ export type PendingPartnerRegistration = {
   email: string;
 };
 
+// localStorage, not sessionStorage: the email link usually opens a new tab.
 export const PENDING_PARTNER_REGISTRATION_KEY =
   "greweco.pendingPartnerRegistration";
 
@@ -43,7 +44,7 @@ export function parsePendingPartnerRegistration(
 export function readPendingPartnerRegistration(
   storage: Pick<Storage, "getItem"> | null | undefined = typeof window !==
   "undefined"
-    ? window.sessionStorage
+    ? window.localStorage
     : null
 ): PendingPartnerRegistration | null {
   if (!storage) return null;
@@ -56,7 +57,7 @@ export function writePendingPartnerRegistration(
   pending: PendingPartnerRegistration,
   storage: Pick<Storage, "setItem"> | null | undefined = typeof window !==
   "undefined"
-    ? window.sessionStorage
+    ? window.localStorage
     : null
 ): void {
   if (!storage) return;
@@ -74,7 +75,7 @@ export function writePendingPartnerRegistration(
 export function clearPendingPartnerRegistration(
   storage: Pick<Storage, "removeItem"> | null | undefined = typeof window !==
   "undefined"
-    ? window.sessionStorage
+    ? window.localStorage
     : null
 ): void {
   if (!storage) return;
@@ -99,9 +100,32 @@ export function subscribePendingPartnerRegistration(
 
 export function getPendingPartnerRegistrationSnapshot(): string | null {
   if (typeof window === "undefined") return null;
-  return window.sessionStorage.getItem(PENDING_PARTNER_REGISTRATION_KEY);
+  return window.localStorage.getItem(PENDING_PARTNER_REGISTRATION_KEY);
 }
 
 export function getPendingPartnerRegistrationServerSnapshot(): null {
   return null;
+}
+
+/** Ignore details left in this browser by a different account. */
+export function pendingForEmail(
+  pending: PendingPartnerRegistration | null,
+  email: string | null | undefined
+): PendingPartnerRegistration | null {
+  if (!pending || !email) return null;
+  return pending.email.toLowerCase() === email.toLowerCase() ? pending : null;
+}
+
+/**
+ * A signed-in account that still has to verify its email or claim an invite.
+ * An account with no profile qualifies even without stored details, so
+ * verifying on another device does not lead to a dead end.
+ */
+export function needsPartnerActivation(args: {
+  hasProfile: boolean;
+  isAffiliate: boolean;
+  pending: PendingPartnerRegistration | null;
+}): boolean {
+  if (args.isAffiliate) return false;
+  return !args.hasProfile || args.pending !== null;
 }
