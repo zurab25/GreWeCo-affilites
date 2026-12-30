@@ -1,7 +1,10 @@
 # Arena Firestore Rules Additions
 
-These rules and indexes must be added to the Arena repo's `firestore.rules` and `firestore.indexes.json`,
-since Arena owns the shared Firebase project (`greweco-bf4e0`).
+**Do not deploy Firestore rules from this affiliates repo.** Arena owns the shared
+project (`greweco-bf4e0`) and the single project-wide rules file. The local file
+`firestore.rules.emulator` is for the Firebase Emulator Suite only.
+
+These rules and indexes must be added to the Arena repo's `firestore.rules` and `firestore.indexes.json`.
 
 ## Firestore Rules
 

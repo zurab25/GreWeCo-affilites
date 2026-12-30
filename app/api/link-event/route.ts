@@ -46,11 +46,15 @@ function isValidPayload(body: unknown): body is LinkEventPayload {
 
 const FIRST_SALE_COMMISSION_RATE = 0.1;
 
-const HMAC_SECRET = process.env.LINK_EVENT_HMAC_SECRET;
+function getHmacSecret(): string | undefined {
+  return process.env.LINK_EVENT_HMAC_SECRET;
+}
 
 const ALLOWED_ORIGINS = [
   "https://arena.grew.eco",
   "https://affiliates.grew.eco",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
 ];
 
 const CLICK_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -322,7 +326,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!isAuthenticated && xGrewSignature && HMAC_SECRET) {
+    const hmacSecret = getHmacSecret();
+    if (!isAuthenticated && xGrewSignature && hmacSecret) {
       const tsValue = xGrewTimestamp ? Number(xGrewTimestamp) : timestamp;
 
       if (!isTimestampValidSeconds(tsValue)) {
@@ -333,7 +338,7 @@ export async function POST(request: NextRequest) {
       }
 
       const payloadWithTs = { ...body, timestamp: tsValue };
-      if (verifyHmacSignature(payloadWithTs, xGrewSignature, HMAC_SECRET)) {
+      if (verifyHmacSignature(payloadWithTs, xGrewSignature, hmacSecret)) {
         isAuthenticated = true;
       }
     }
@@ -553,6 +558,8 @@ export async function POST(request: NextRequest) {
         "stats.conversions": FieldValue.increment(1),
         "stats.earningsUsd": FieldValue.increment(commissionAmount),
         "earnings.pendingFirstSale": FieldValue.increment(commissionAmount),
+        // Leaderboard sorts on directBonus (monthly direct sales volume proxy)
+        "earnings.directBonus": FieldValue.increment(orderAmountUsd),
       });
 
       return {

@@ -32,7 +32,7 @@ export default function ResourcesPage() {
       <div className="grid gap-4 md:grid-cols-3">
         <Card className="flex flex-col">
           <CardHeader>
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-cyan-500/25 bg-cyan-500/10 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-[#3DFF8F]/25 bg-[#3DFF8F]/10 text-[#3DFF8F] shadow-[0_0_20px_rgba(61,255,143,0.12)]">
               <ImageIcon className="h-5 w-5" aria-hidden />
             </div>
             <CardTitle className="text-base">Brand kit</CardTitle>
@@ -53,7 +53,7 @@ export default function ResourcesPage() {
         {EXTERNAL_ASSETS.map((a) => (
           <Card key={a.title} className="flex flex-col">
             <CardHeader>
-              <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-cyan-500/25 bg-cyan-500/10 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]">
+              <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-[#3DFF8F]/25 bg-[#3DFF8F]/10 text-[#3DFF8F] shadow-[0_0_20px_rgba(61,255,143,0.12)]">
                 <a.icon className="h-5 w-5" aria-hidden />
               </div>
               <CardTitle className="text-base">{a.title}</CardTitle>
@@ -100,14 +100,14 @@ export default function ResourcesPage() {
         </Card>
       </div>
 
-      <Card className="neon-border-violet border-violet-500/15 bg-gradient-to-br from-violet-600/10 via-transparent to-cyan-500/10">
+      <Card className="neon-border border-[#3DFF8F]/15 bg-gradient-to-br from-[#3DFF8F]/8 via-transparent to-[#3DFF8F]/10">
         <CardHeader>
           <CardTitle className="text-base">Co-marketing</CardTitle>
           <CardDescription>
             Need a bespoke drop or POA slot? Email{" "}
             <a
               href={`mailto:${CONTACT_EMAIL}`}
-              className="font-mono text-zinc-300 underline-offset-4 hover:text-cyan-300 hover:underline"
+              className="font-mono text-zinc-300 underline-offset-4 hover:text-[#3DFF8F] hover:underline"
             >
               {CONTACT_EMAIL}
             </a>{" "}

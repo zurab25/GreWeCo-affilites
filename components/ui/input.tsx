@@ -22,7 +22,7 @@ export const Input = forwardRef<
         id={autoId}
         className={cn(
           "w-full rounded-lg border border-white/[0.1] bg-[#050508]/45 px-3.5 py-2.5 font-sans text-sm text-zinc-100 placeholder:text-zinc-600 outline-none backdrop-blur-sm transition",
-          "focus:border-cyan-500/55 focus:ring-2 focus:ring-cyan-500/25",
+          "focus:border-[#3DFF8F]/55 focus:ring-2 focus:ring-[#3DFF8F]/25",
           error &&
             "border-red-500/45 focus:border-red-500/55 focus:ring-red-500/25",
           className

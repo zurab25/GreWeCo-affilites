@@ -6,9 +6,9 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
 const variants: Record<ButtonVariant, string> = {
   primary:
-    "bg-gradient-to-r from-cyan-500 to-violet-600 text-[#050508] font-semibold neon-border-cyan shadow-[0_0_32px_rgba(34,211,238,0.35)] hover:from-cyan-400 hover:to-violet-500 focus-visible:ring-cyan-400/70",
+    "bg-[#3DFF8F] text-[#050508] font-semibold neon-border shadow-[0_0_28px_rgba(61,255,143,0.28)] hover:bg-[#5dffA3] focus-visible:ring-[#3DFF8F]/70",
   secondary:
-    "glass-panel border-white/[0.1] text-zinc-100 hover:bg-white/[0.07] focus-visible:ring-violet-500/50",
+    "glass-panel border-white/[0.1] text-zinc-100 hover:bg-white/[0.07] focus-visible:ring-[#3DFF8F]/40",
   ghost:
     "text-zinc-300 hover:bg-white/[0.06] hover:text-white focus-visible:ring-white/25",
   danger:

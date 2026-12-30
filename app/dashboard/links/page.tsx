@@ -51,7 +51,7 @@ function AnalyticsSkeleton() {
 
 function MiniSparkline() {
   return (
-    <svg viewBox="0 0 100 50" className="h-28 w-full text-cyan-400/80" aria-hidden>
+    <svg viewBox="0 0 100 50" className="h-28 w-full text-[#3DFF8F]/80" aria-hidden>
       <polyline
         fill="none"
         stroke="currentColor"
@@ -76,13 +76,13 @@ function MetricsBlock({ clicks, conversions }: MetricsBlockProps) {
     <div className="space-y-4">
       <MiniSparkline />
       <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-cyan-500/20 bg-black/30 px-3 py-2 text-xs">
+        <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Total clicks</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {clicks.toLocaleString()}
           </p>
         </div>
-        <div className="rounded-lg border border-violet-500/20 bg-black/30 px-3 py-2 text-xs">
+        <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Conversions</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {conversions.toLocaleString()}
@@ -187,15 +187,15 @@ export default function DashboardLinksPage() {
         </p>
       </div>
 
-      <Card className="neon-border-cyan border-cyan-500/20">
+      <Card className="neon-border border-[#3DFF8F]/20">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
-            <Fingerprint className="h-5 w-5 text-cyan-300" aria-hidden />
+            <Fingerprint className="h-5 w-5 text-[#3DFF8F]" aria-hidden />
             Your referral code
           </CardTitle>
           <CardDescription>
             New users can enter this code manually during signup on arena.grew.eco. It is also
-            embedded as <code className="font-mono text-zinc-500">ref</code> in your tracked links
+            embedded as <code className="font-mono text-zinc-500">aff</code> in your tracked links
             below.
           </CardDescription>
         </CardHeader>
@@ -203,7 +203,7 @@ export default function DashboardLinksPage() {
           <Input
             readOnly
             label="Referral code"
-            className="font-mono text-base font-semibold tracking-widest text-cyan-100 sm:flex-1"
+            className="font-mono text-base font-semibold tracking-widest text-[#b8ffd4] sm:flex-1"
             value={
               authLoading
                 ? "Loading…"
@@ -229,10 +229,10 @@ export default function DashboardLinksPage() {
         </CardContent>
       </Card>
 
-      <Card className="border-cyan-500/15">
+      <Card className="border-[#3DFF8F]/15">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <RadioTower className="h-4 w-4 text-cyan-300" aria-hidden />
+            <RadioTower className="h-4 w-4 text-[#3DFF8F]" aria-hidden />
             Multi-channel link generator
           </CardTitle>
           <CardDescription>
@@ -257,7 +257,7 @@ export default function DashboardLinksPage() {
                   className={cn(
                     "rounded-lg border px-3 py-2 text-xs font-medium transition",
                     platform === key
-                      ? "border-cyan-500/40 bg-cyan-500/15 text-white shadow-[0_0_16px_rgba(34,211,238,0.15)]"
+                      ? "border-[#3DFF8F]/40 bg-[#3DFF8F]/15 text-white shadow-[0_0_16px_rgba(61,255,143,0.15)]"
                       : "border-white/10 bg-black/30 text-zinc-400 hover:border-white/20 hover:text-zinc-200"
                   )}
                 >
@@ -290,7 +290,7 @@ export default function DashboardLinksPage() {
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              disabled={!generatedUrl}
+              disabled={!generatedUrl.startsWith("http")}
               onClick={() => void copyToClipboard(generatedUrl, "link")}
               className="gap-2"
             >
@@ -339,7 +339,7 @@ export default function DashboardLinksPage() {
           <Card className="border-white/10">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
-                <LineChart className="h-4 w-4 text-violet-300" aria-hidden />
+                <LineChart className="h-4 w-4 text-[#3DFF8F]" aria-hidden />
                 All channels · Firestore
               </CardTitle>
               <CardDescription>

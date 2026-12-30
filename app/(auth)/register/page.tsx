@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/AuthContext";
 
 export default function RegisterPage() {
-  const { user, loading, configured, signUp } = useAuth();
+  const { user, loading, configured, isAffiliate, signUp } = useAuth();
   const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -21,10 +21,10 @@ export default function RegisterPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!loading && configured && user) {
+    if (!loading && configured && user && isAffiliate) {
       router.replace("/dashboard");
     }
-  }, [configured, loading, router, user]);
+  }, [configured, isAffiliate, loading, router, user]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -43,7 +43,7 @@ export default function RegisterPage() {
   if (loading) {
     return (
       <div className="flex flex-col items-center gap-3 text-zinc-500">
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-cyan-500/30 border-t-cyan-400" />
+        <div className="h-10 w-10 animate-spin rounded-full border-2 border-[rgba(61,255,143,0.3)] border-t-[#3DFF8F]" />
         <p className="text-sm">Checking session…</p>
       </div>
     );
@@ -51,12 +51,12 @@ export default function RegisterPage() {
 
   if (!configured) {
     return (
-      <Card className="w-full max-w-md border-cyan-500/20">
+      <Card className="w-full max-w-md border-[#3DFF8F]/20">
         <CardHeader>
           <CardTitle>Configure Firebase</CardTitle>
           <CardDescription>
-            Add your Firebase keys to <code className="text-cyan-300/90">.env.local</code> before
-            registering. See <code className="text-cyan-300/90">.env.local.example</code>.
+            Add your Firebase keys to <code className="text-[#3DFF8F]/90">.env.local</code> before
+            registering. See <code className="text-[#3DFF8F]/90">env.local.example</code>.
           </CardDescription>
         </CardHeader>
       </Card>
@@ -64,15 +64,16 @@ export default function RegisterPage() {
   }
 
   return (
-    <Card className="w-full max-w-md border-violet-500/15 shadow-[0_0_60px_-20px_rgba(168,85,247,0.35)]">
+    <Card className="w-full max-w-md border-[#3DFF8F]/15 shadow-[0_0_60px_-20px_rgba(61,255,143,0.35)]">
       <CardHeader className="items-center text-center">
-        <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl border border-violet-500/35 bg-violet-500/10 text-violet-300">
+        <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl border border-[#3DFF8F]/35 bg-[#3DFF8F]/10 text-[#3DFF8F]">
           <Hexagon className="h-6 w-6" aria-hidden />
         </div>
-        <CardTitle className="text-xl">Join GreWeCo Affiliates</CardTitle>
+        <h1 className="text-xl font-semibold tracking-tight text-white">Join GreWeCo Affiliates</h1>
         <CardDescription>
-          Invite-only access. You will use your UID-based arena links and appear on the partner
-          leaderboard.
+          Invite-only access. You get a referral code for Arena links (
+          <code className="font-mono text-zinc-400">?aff=</code>) and appear on the partner
+          leaderboard when your role is affiliate.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -81,6 +82,7 @@ export default function RegisterPage() {
             name="inviteCode"
             label="Invite code"
             autoComplete="off"
+            placeholder="Your invite code"
             value={inviteCode}
             onChange={(e) => setInviteCode(e.target.value)}
             required
@@ -90,6 +92,7 @@ export default function RegisterPage() {
             name="displayName"
             label="Display name"
             autoComplete="name"
+            placeholder="Partner name"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             required
@@ -100,6 +103,7 @@ export default function RegisterPage() {
             type="email"
             autoComplete="email"
             label="Email"
+            placeholder="you@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -109,10 +113,12 @@ export default function RegisterPage() {
             type="password"
             autoComplete="new-password"
             label="Password"
+            placeholder="At least 6 characters"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
-            hint="Min. 6 characters (Firebase default)."
+            minLength={6}
+            hint="At least 6 characters."
           />
           {error ? (
             <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
@@ -127,7 +133,7 @@ export default function RegisterPage() {
           Already registered?{" "}
           <Link
             href="/login"
-            className="font-medium text-cyan-400/90 underline-offset-4 hover:text-cyan-300 hover:underline"
+            className="font-medium text-[#3DFF8F] underline-offset-4 hover:text-[#5dffA3] hover:underline"
           >
             Sign in
           </Link>

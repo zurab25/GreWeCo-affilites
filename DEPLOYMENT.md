@@ -145,8 +145,7 @@ The Arena team must add them to their `firestore.rules` and `firestore.indexes.j
 ## Commission Terms Implemented
 
 - **First-sale commission:** 10% of unit sale price, computed immediately on attributed order
-- **Carbon-credit proceeds:** 10% of GreWeCo's share (future, recorded but not computed)
-- **Timber proceeds:** 5% of GreWeCo's share (future, after 8 years)
+- Legacy ledger types (`carbon` / `timber`) may exist in older docs; UI labels them neutrally as "Other proceeds" with no performance claims.
 
 All payouts are manual and shown as "pending" until settled.
 

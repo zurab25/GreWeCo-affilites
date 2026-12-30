@@ -1,0 +1,309 @@
+/**
+ * Emulator e2e: partner registration, code_check, click, conversion → commission.
+ * Skips automatically when Auth/Firestore emulators are not reachable.
+ *
+ * @vitest-environment node
+ *
+ * Run:
+ *   npm run emulators
+ *   npm run test:e2e
+ */
+
+import { createHmac } from "crypto";
+import { beforeAll, describe, expect, it } from "vitest";
+import { initializeApp, getApps } from "firebase-admin/app";
+import { getAuth, type Auth } from "firebase-admin/auth";
+import {
+  getFirestore,
+  FieldValue,
+  type Firestore,
+} from "firebase-admin/firestore";
+
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+const FS_HOST = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "greweco-bf4e0";
+const HMAC_SECRET = "test-hmac-secret-for-emulator-e2e-32b";
+
+process.env.FIREBASE_AUTH_EMULATOR_HOST = AUTH_HOST;
+process.env.FIRESTORE_EMULATOR_HOST = FS_HOST;
+process.env.FIREBASE_PROJECT_ID = PROJECT_ID;
+process.env.LINK_EVENT_HMAC_SECRET = HMAC_SECRET;
+process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS = "true";
+
+async function emulatorsUp(): Promise<boolean> {
+  try {
+    await fetch(`http://${AUTH_HOST}/`);
+    await fetch(`http://${FS_HOST}/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function signPayload(payload: {
+  eventType: string;
+  affiliateId: string;
+  orderId?: string;
+  buyerId?: string;
+  timestamp?: number;
+}) {
+  const dataToSign = [
+    payload.eventType,
+    payload.affiliateId,
+    payload.orderId ?? "",
+    payload.buyerId ?? "",
+    payload.timestamp?.toString() ?? "",
+  ].join("|");
+  return createHmac("sha256", HMAC_SECRET).update(dataToSign).digest("hex");
+}
+
+const ready = await emulatorsUp();
+
+describe.runIf(ready)("emulator affiliate flow", () => {
+  let auth: Auth;
+  let db: Firestore;
+
+  const runId = `${Date.now()}`;
+  const affiliateUid = `e2e-aff-${runId}`;
+  const companyUid = `e2e-co-${runId}`;
+  // Unique referralId per run so leftover emulator docs cannot collide
+  const referralId = `E2E${runId.slice(-6)}`.toUpperCase();
+  const orderId = `order-e2e-${runId}`;
+
+  beforeAll(async () => {
+    if (getApps().length === 0) {
+      initializeApp({ projectId: PROJECT_ID });
+    }
+    auth = getAuth();
+    db = getFirestore();
+
+    await auth.createUser({
+      uid: affiliateUid,
+      email: `aff-${Date.now()}@example.com`,
+      password: "test-pass-123",
+      displayName: "E2E Affiliate",
+      emailVerified: true,
+    });
+
+    await auth.createUser({
+      uid: companyUid,
+      email: `co-${Date.now()}@example.com`,
+      password: "test-pass-123",
+      displayName: "E2E Company",
+      emailVerified: true,
+    });
+
+    await db.collection("users").doc(companyUid).set({
+      role: "company",
+      referralId: "KEEPCOMP",
+      displayName: "E2E Company",
+      email: `co-keep@example.com`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    await db.collection("users").doc(affiliateUid).set({
+      role: "affiliate",
+      referralId,
+      displayName: "E2E Affiliate",
+      email: `aff-keep@example.com`,
+      createdAt: FieldValue.serverTimestamp(),
+      earnings: {
+        directBonus: 0,
+        pendingFirstSale: 0,
+        pendingCarbon: 0,
+        pendingTimber: 0,
+        paidOut: 0,
+      },
+      stats: { clicks: 0, conversions: 0, earningsUsd: 0 },
+    });
+
+    await db.collection("fiatOrders").doc(orderId).set({
+      status: "completed",
+      totalAmountUsd: 200,
+      userId: "buyer-e2e",
+      // Arena attribution shape: affiliate.code (also purchaseDetails.affiliatePartnerCode)
+      affiliate: { code: referralId },
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  it("preserves company role and referralId on partner-registration merge", async () => {
+    const { buildPartnerUserUpdates } = await import("@/lib/partner-user");
+    const existing = (
+      await db.collection("users").doc(companyUid).get()
+    ).data()!;
+    const merge = buildPartnerUserUpdates({
+      existing,
+      displayName: "Should Not Overwrite",
+      email: "x@example.com",
+      generateReferralId: () => "NEWID999",
+      affiliateProfileId: companyUid,
+    });
+    expect(merge.role).toBe("company");
+    expect(merge.referralId).toBe("KEEPCOMP");
+    expect(merge.userUpdates.role).toBeUndefined();
+    expect(merge.userUpdates.referralId).toBeUndefined();
+  });
+
+  it("code_check returns success + valid + affiliateId", async () => {
+    const { POST } = await import("@/app/api/link-event/route");
+    const req = new Request("http://localhost/api/link-event", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://arena.grew.eco",
+        "x-forwarded-for": "203.0.113.50",
+      },
+      body: JSON.stringify({
+        eventType: "code_check",
+        affiliateId: referralId,
+      }),
+    });
+    const res = await POST(req as never);
+    const data = await res.json();
+    expect(data).toMatchObject({
+      success: true,
+      valid: true,
+      affiliateId: referralId,
+    });
+  });
+
+  it("records a click against the affiliate UID", async () => {
+    const { POST } = await import("@/app/api/link-event/route");
+    const req = new Request("http://localhost/api/link-event", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://arena.grew.eco",
+        "x-forwarded-for": "203.0.113.51",
+      },
+      body: JSON.stringify({
+        eventType: "click",
+        affiliateId: referralId,
+        platform: "instagram",
+        source: "instagram",
+      }),
+    });
+    const res = await POST(req as never);
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(data.success).toBe(true);
+
+    const userSnap = await db.collection("users").doc(affiliateUid).get();
+    expect(Number(userSnap.data()?.stats?.clicks)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("conversion writes commission-{orderId} and bumps directBonus", async () => {
+    const { POST } = await import("@/app/api/link-event/route");
+    const timestamp = Math.floor(Date.now() / 1000);
+    const payload = {
+      eventType: "conversion" as const,
+      affiliateId: referralId,
+      orderId,
+      buyerId: "buyer-e2e",
+      timestamp,
+      platform: "instagram",
+    };
+    const signature = signPayload(payload);
+    const conversionHeaders = {
+      "content-type": "application/json",
+      origin: "https://arena.grew.eco",
+      "x-grew-signature": signature,
+      "x-grew-timestamp": String(timestamp),
+    };
+    const body = JSON.stringify(payload);
+    const res = await POST(
+      new Request("http://localhost/api/link-event", {
+        method: "POST",
+        headers: conversionHeaders,
+        body,
+      }) as never
+    );
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.commissionId).toBe(`commission-${orderId}`);
+    expect(data.commissionAmountUsd).toBe(20);
+
+    const commission = await db
+      .collection("commissions")
+      .doc(`commission-${orderId}`)
+      .get();
+    expect(commission.exists).toBe(true);
+    expect(commission.data()?.affiliateId).toBe(affiliateUid);
+
+    const userSnap = await db.collection("users").doc(affiliateUid).get();
+    expect(Number(userSnap.data()?.earnings?.directBonus)).toBe(200);
+    expect(Number(userSnap.data()?.earnings?.pendingFirstSale)).toBe(20);
+
+    // Fresh Request — body streams are single-use
+    const res2 = await POST(
+      new Request("http://localhost/api/link-event", {
+        method: "POST",
+        headers: conversionHeaders,
+        body,
+      }) as never
+    );
+    const data2 = await res2.json();
+    expect(data2.duplicate || data2.alreadyExists).toBe(true);
+  });
+
+  it("partner-registration creates affiliate-only users via Admin merge", async () => {
+    const newUid = `e2e-reg-${Date.now()}`;
+    const email = `reg-${Date.now()}@example.com`;
+    await auth.createUser({
+      uid: newUid,
+      email,
+      password: "test-pass-123",
+      displayName: "Fresh Partner",
+      emailVerified: true,
+    });
+    const token = await auth.createCustomToken(newUid);
+
+    const tokenRes = await fetch(
+      `http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token, returnSecureToken: true }),
+      }
+    );
+    const tokenJson = (await tokenRes.json()) as { idToken?: string };
+    expect(tokenJson.idToken).toBeTruthy();
+
+    const freshInvite = `INVITE-REG-${Date.now()}`;
+    await db.collection("invites").doc(`invite-${freshInvite}`).set({
+      id: freshInvite,
+      used: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    const { POST } = await import("@/app/api/partner-registration/route");
+    const req = new Request("http://localhost/api/partner-registration", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email,
+        displayName: "Fresh Partner",
+        inviteCode: freshInvite,
+        idToken: tokenJson.idToken,
+      }),
+    });
+    const res = await POST(req as never);
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(data.success).toBe(true);
+    expect(data.dashboardReady).toBe(true);
+    expect(typeof data.referralId).toBe("string");
+
+    const userSnap = await db.collection("users").doc(newUid).get();
+    expect(userSnap.data()?.role).toBe("affiliate");
+    expect(userSnap.data()?.referralId).toBe(data.referralId);
+  });
+});
+
+describe.runIf(!ready)("emulator affiliate flow (skipped)", () => {
+  it("skips because Auth/Firestore emulators are not running", () => {
+    expect(ready).toBe(false);
+  });
+});

@@ -93,7 +93,7 @@ export function TabsTrigger({
       className={cn(
         "rounded-md px-3 py-1.5 font-sans text-xs font-medium transition",
         active
-          ? "neon-border-cyan bg-gradient-to-r from-cyan-500/22 to-violet-600/18 text-white shadow-[0_0_18px_rgba(34,211,238,0.15)]"
+          ? "neon-border bg-[#3DFF8F]/15 text-white shadow-[0_0_18px_rgba(61,255,143,0.12)]"
           : "text-zinc-400 hover:text-zinc-200",
         className
       )}

@@ -50,10 +50,10 @@ function formatVolume(n: number) {
 }
 
 const ACCENTS = [
-  "from-cyan-500/40",
+  "from-[#3DFF8F]/40",
   "from-violet-500/40",
   "from-fuchsia-500/35",
-  "from-cyan-500/25",
+  "from-[#3DFF8F]/25",
   "from-violet-500/25",
 ];
 
@@ -173,12 +173,12 @@ export default function LeaderboardPage() {
                     <div className="flex flex-wrap items-center justify-end gap-2 sm:flex-col sm:items-end md:flex-row">
                       {bonus ? (
                         <span
-                          className="rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.35)]"
+                          className="rounded-full border border-[#3DFF8F]/40 bg-[#3DFF8F]/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#3DFF8F] shadow-[0_0_20px_rgba(61,255,143,0.25)]"
                         >
                           {bonus}
                         </span>
                       ) : null}
-                      <p className="font-mono text-sm tabular-nums text-cyan-300/90">
+                      <p className="font-mono text-sm tabular-nums text-[#3DFF8F]/90">
                         {formatVolume(row.directBonus)}
                       </p>
                     </div>

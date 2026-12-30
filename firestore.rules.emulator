@@ -1,0 +1,51 @@
+rules_version = '2';
+// LOCAL EMULATOR ONLY — do not deploy from this repo.
+// Arena owns production firestore.rules for greweco-bf4e0.
+// See arena-rules-additions.md for the production additions Arena must merge.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /affiliates/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    match /invites/{inviteId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /affiliateProfiles/{profileId} {
+      allow read: if request.auth != null && request.auth.uid == profileId;
+      allow write: if false;
+    }
+
+    match /commissions/{commissionId} {
+      allow read: if request.auth != null &&
+        resource.data.affiliateId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /clicks_analytics/{eventId} {
+      allow read: if request.auth != null &&
+        resource.data.affiliateId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /fiatOrders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /solanaOrders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /affiliateConversions/{orderId} {
+      allow read, write: if false;
+    }
+  }
+}

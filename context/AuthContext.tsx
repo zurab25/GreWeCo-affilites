@@ -11,26 +11,22 @@ import {
 } from "react";
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
   type User,
 } from "firebase/auth";
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
-  limit,
-  query,
   serverTimestamp,
   setDoc,
-  where,
-  writeBatch,
   type DocumentData,
 } from "firebase/firestore";
 
 import { getFirebaseClients, isFirebaseConfigured } from "@/lib/firebase";
+import { isAffiliateRole } from "@/lib/partner-user";
 import { generateReferralId } from "@/lib/utils";
 
 const AFFILIATES_API_BASE =
@@ -62,6 +58,7 @@ type AuthContextValue = {
   profile: UserProfile | null;
   loading: boolean;
   configured: boolean;
+  isAffiliate: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (
     email: string,
@@ -96,7 +93,11 @@ function mapUserProfile(
   };
 }
 
-async function loadOrBootstrapUserProfile(
+/**
+ * Load users/{uid}. Migrate legacy affiliates/{uid} once.
+ * Never create a brand-new affiliate profile on login (invite-only).
+ */
+async function loadUserProfile(
   uid: string,
   email: string | null,
   displayName: string | null
@@ -113,9 +114,15 @@ async function loadOrBootstrapUserProfile(
     const legacy = await getDoc(legacyRef);
     if (legacy.exists()) {
       const d = legacy.data() as DocumentData;
+      const existingRole =
+        typeof d.role === "string" && d.role.length > 0 ? d.role : "affiliate";
+      const existingReferralId =
+        typeof d.referralId === "string" && d.referralId.length > 0
+          ? d.referralId
+          : generateReferralId();
       await setDoc(userRef, {
-        role: "affiliate",
-        referralId: String(d.referralId ?? generateReferralId()),
+        role: existingRole,
+        referralId: existingReferralId,
         displayName: (d.displayName as string | null) ?? displayName,
         email: email ?? d.email,
         createdAt: d.createdAt ?? serverTimestamp(),
@@ -125,32 +132,13 @@ async function loadOrBootstrapUserProfile(
           pendingCarbon: 0,
           pendingTimber: 0,
           paidOut: 0,
+          ...(typeof d.earnings === "object" && d.earnings ? d.earnings : {}),
         },
         stats:
           d.stats ?? { clicks: 0, conversions: 0, earningsUsd: 0 },
       });
       snap = await getDoc(userRef);
     }
-  }
-
-  if (!snap.exists()) {
-    const referralId = generateReferralId();
-    await setDoc(userRef, {
-      role: "affiliate",
-      referralId,
-      displayName,
-      email,
-      createdAt: serverTimestamp(),
-      earnings: {
-        directBonus: 0,
-        pendingFirstSale: 0,
-        pendingCarbon: 0,
-        pendingTimber: 0,
-        paidOut: 0,
-      },
-      stats: { clicks: 0, conversions: 0, earningsUsd: 0 },
-    });
-    snap = await getDoc(userRef);
   }
 
   if (!snap.exists()) return null;
@@ -182,7 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       try {
-        const p = await loadOrBootstrapUserProfile(
+        const p = await loadUserProfile(
           nextUser.uid,
           nextUser.email,
           nextUser.displayName
@@ -203,9 +191,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!user || !clients) return;
     const snap = await getDoc(doc(clients.db, "users", user.uid));
     if (snap.exists()) {
-      setProfile(
-        mapUserProfile(snap.data(), user.displayName)
-      );
+      setProfile(mapUserProfile(snap.data(), user.displayName));
+    } else {
+      setProfile(null);
     }
   }, [user]);
 
@@ -240,7 +228,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (e instanceof Error) {
           if (e.message.includes("email-already-in-use")) {
-            throw new Error("This email is already registered. Try signing in instead.");
+            throw new Error(
+              "This email is already registered. Try signing in instead."
+            );
           }
           if (e.message.includes("weak-password")) {
             throw new Error("Password is too weak. Use at least 6 characters.");
@@ -256,19 +246,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         const idToken = await cred.user.getIdToken();
-        const response = await fetch(`${AFFILIATES_API_BASE}/api/partner-registration`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            uid,
-            email: cred.user.email,
-            displayName,
-            inviteCode: trimmed,
-            idToken,
-          }),
-        });
+        const response = await fetch(
+          `${AFFILIATES_API_BASE}/api/partner-registration`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              uid,
+              email: cred.user.email,
+              displayName,
+              inviteCode: trimmed,
+              idToken,
+            }),
+          }
+        );
 
         if (response.ok) {
+          await refreshProfile();
+          const snap = await getDoc(doc(clients.db, "users", uid));
+          if (snap.exists()) {
+            setProfile(mapUserProfile(snap.data(), displayName));
+          }
           return;
         }
 
@@ -276,80 +274,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const errorCode = (errorData as { code?: string }).code;
         const errorMessage = (errorData as { error?: string }).error;
 
+        // Roll back Auth user so a bad invite does not leave an orphan account
+        try {
+          await deleteUser(cred.user);
+        } catch {
+          // Best-effort cleanup
+        }
+
         if (errorCode === "INVALID_INVITE" || errorCode === "INVITE_USED") {
           throw new Error(errorMessage || INVITE_ERR);
         }
 
-        if (response.status === 403) {
-          console.warn("Server registration returned 403, falling back to client-side");
-        } else if (response.status >= 400 && response.status < 500) {
-          throw new Error(errorMessage || "Registration failed. Please check your invite code.");
-        } else {
-          console.warn("Server registration failed, falling back to client-side:", errorMessage);
+        if (errorCode === "EMAIL_NOT_VERIFIED") {
+          throw new Error(
+            errorMessage ||
+              "Email verification is required. Please contact your partner manager."
+          );
         }
+
+        throw new Error(
+          errorMessage || "Registration failed. Please check your invite code."
+        );
       } catch (e) {
-        if (e instanceof Error && (
-          e.message.includes("invite") ||
-          e.message.includes("Invite") ||
-          e.message.includes("Registration failed")
-        )) {
+        if (
+          e instanceof Error &&
+          (e.message.includes("invite") ||
+            e.message.includes("Invite") ||
+            e.message.includes("Registration failed") ||
+            e.message.includes("Email verification") ||
+            e.message.includes("already registered") ||
+            e.message.includes("Password is too weak") ||
+            e.message.includes("valid email"))
+        ) {
           throw e;
         }
-        console.warn("Server registration unavailable, using client-side fallback:", e);
-      }
-
-      const inviteSnap = await getDocs(
-        query(
-          collection(clients.db, "invites"),
-          where("id", "==", trimmed),
-          limit(1)
-        )
-      );
-
-      if (inviteSnap.empty) {
-        throw new Error(INVITE_ERR);
-      }
-
-      const inviteDoc = inviteSnap.docs[0];
-      const inv = inviteDoc.data() as { used?: boolean };
-      if (inv.used === true) {
-        throw new Error(INVITE_ERR);
-      }
-
-      const referralId = generateReferralId();
-
-      const batch = writeBatch(clients.db);
-      batch.set(doc(clients.db, "users", uid), {
-        role: "affiliate",
-        displayName,
-        email: cred.user.email,
-        referralId,
-        createdAt: serverTimestamp(),
-        earnings: {
-          directBonus: 0,
-          pendingFirstSale: 0,
-          pendingCarbon: 0,
-          pendingTimber: 0,
-          paidOut: 0,
-        },
-        stats: { clicks: 0, conversions: 0, earningsUsd: 0 },
-      });
-      batch.update(inviteDoc.ref, {
-        used: true,
-        usedBy: uid,
-        usedAt: serverTimestamp(),
-      });
-
-      try {
-        await batch.commit();
-      } catch (e) {
-        console.error("Client-side registration failed:", e);
-        throw new Error(
-          "Account created but profile setup failed. Please contact support with your email."
-        );
+        try {
+          await deleteUser(cred.user);
+        } catch {
+          // Best-effort
+        }
+        throw e instanceof Error
+          ? e
+          : new Error("Registration failed. Please try again.");
       }
     },
-    []
+    [refreshProfile]
   );
 
   const logout = useCallback(async () => {
@@ -359,12 +328,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null);
   }, []);
 
+  const isAffiliate = isAffiliateRole(profile?.role);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       profile,
       loading,
       configured,
+      isAffiliate,
       signIn,
       signUp,
       logout,
@@ -372,6 +344,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [
       configured,
+      isAffiliate,
       loading,
       logout,
       profile,

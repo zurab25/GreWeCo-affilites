@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     "GreWeCo affiliate platform — track performance on arena.grew.eco, share attribution links, and grow with grew.eco.",
   openGraph: {
     title: "GreWeCo Affiliates",
-    description: "Cyber-Noir affiliate workspace aligned with Arena.",
+    description: "GreWeCo affiliate workspace aligned with Arena.",
     url: "https://affiliates.grew.eco",
     siteName: "GreWeCo Affiliates",
     locale: "en_US",

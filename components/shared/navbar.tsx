@@ -53,7 +53,7 @@ export function DashboardNavbar({
 
         <div className="flex items-center gap-2 sm:gap-3">
           <div className="glass-panel hidden items-center gap-2 px-3 py-1.5 text-xs text-zinc-400 sm:flex">
-            <UserRound className="h-3.5 w-3.5 text-cyan-400/85" aria-hidden />
+            <UserRound className="h-3.5 w-3.5 text-[#3DFF8F]/85" aria-hidden />
             <span className="max-w-[180px] truncate">{user?.email ?? "—"}</span>
           </div>
           <Button
@@ -110,7 +110,7 @@ export function DashboardNavbar({
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition",
                       active
-                        ? "neon-border-cyan bg-gradient-to-r from-cyan-500/15 to-violet-600/12 text-white"
+                        ? "neon-border bg-[#3DFF8F]/12 text-white"
                         : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
                     )}
                   >
@@ -127,7 +127,7 @@ export function DashboardNavbar({
                 rel="noopener noreferrer"
                 onClick={() => setOpen(false)}
                 className={cn(
-                  "flex items-center gap-3 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2.5 text-sm font-medium text-indigo-100"
+                  "flex items-center gap-3 rounded-lg border border-[#3DFF8F]/25 bg-[#3DFF8F]/8 px-3 py-2.5 text-sm font-medium text-zinc-100"
                 )}
               >
                 <MessageSquare className="h-4 w-4 shrink-0" aria-hidden />

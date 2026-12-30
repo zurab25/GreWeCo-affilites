@@ -12,8 +12,8 @@ function formatUsd(n: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(n);
 }
 
@@ -92,7 +92,7 @@ export default function DashboardOverviewPage() {
             </Link>
           </CardContent>
         </Card>
-        <Card className="border-violet-500/15 bg-gradient-to-br from-violet-600/10 to-transparent">
+        <Card className="border-[#3DFF8F]/15 bg-gradient-to-br from-[#3DFF8F]/8 to-transparent">
           <CardHeader>
             <CardTitle className="text-base">Compliance</CardTitle>
             <CardDescription>

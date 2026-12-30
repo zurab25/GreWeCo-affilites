@@ -9,6 +9,7 @@ import { DashboardSidebar } from "@/components/shared/sidebar";
 const TITLES: Record<string, string> = {
   "/dashboard": "Overview",
   "/dashboard/links": "Links & Analytics",
+  "/dashboard/earnings": "Earnings & Payouts",
   "/dashboard/leaderboard": "Leaderboard",
   "/dashboard/resources": "Resources & Assets",
 };

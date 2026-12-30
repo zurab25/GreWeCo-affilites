@@ -33,9 +33,10 @@ export const COMMISSION_RATES = {
 } as const;
 
 export const COMMISSION_TYPE_LABELS: Record<CommissionType, string> = {
-  first_sale: "First Unit Sale (10%)",
-  carbon: "Carbon Credit Proceeds (10%)",
-  timber: "Timber Proceeds (5%)",
+  first_sale: "First sale (10%)",
+  // Legacy ledger types — keep labels product-neutral (no performance claims)
+  carbon: "Other proceeds",
+  timber: "Other proceeds",
 };
 
 export const COMMISSION_STATUS_LABELS: Record<CommissionStatus, string> = {
