@@ -53,8 +53,9 @@ function getHmacSecret(): string | undefined {
 const ALLOWED_ORIGINS = [
   "https://arena.grew.eco",
   "https://affiliates.grew.eco",
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
+  ...(process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:3000", "http://127.0.0.1:3000"]),
 ];
 
 const CLICK_RATE_LIMIT_WINDOW_MS = 60_000;
