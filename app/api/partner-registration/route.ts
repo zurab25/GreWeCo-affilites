@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 
+import {
+  EMAIL_NOT_VERIFIED_CODE,
+  EMAIL_NOT_VERIFIED_MESSAGE,
+  isIdTokenEmailVerified,
+} from "@/lib/email-verification";
 import { getAdminAuth, getAdminFirestore } from "@/lib/firebase-admin";
-import { isEmulatorMode } from "@/lib/emulator";
 import { buildPartnerUserUpdates } from "@/lib/partner-user";
 import { generateReferralId } from "@/lib/utils";
 
@@ -63,16 +67,12 @@ export async function POST(request: NextRequest) {
   try {
     const decoded = await auth.verifyIdToken(idToken);
 
-    // Invite + verified ID token authorize partners. Email verification is
-    // required in production only when explicitly enforced; Auth emulator
-    // users are never email-verified by default.
-    const requireEmailVerified =
-      process.env.REQUIRE_EMAIL_VERIFIED === "true" && !isEmulatorMode();
-    if (requireEmailVerified && decoded.email_verified !== true) {
+    // Invite alone is not enough — Firebase must have verified the email.
+    if (!isIdTokenEmailVerified(decoded)) {
       return NextResponse.json(
         {
-          error: "Email not verified. Please verify your email first.",
-          code: "EMAIL_NOT_VERIFIED",
+          error: EMAIL_NOT_VERIFIED_MESSAGE,
+          code: EMAIL_NOT_VERIFIED_CODE,
         },
         { status: 401 }
       );
