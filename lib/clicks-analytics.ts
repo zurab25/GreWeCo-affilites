@@ -16,7 +16,7 @@ export type PlatformMetrics = Record<
   { clicks: number; conversions: number }
 >;
 
-function emptyByPlatform(): PlatformMetrics {
+export function emptyByPlatform(): PlatformMetrics {
   return {
     instagram: { clicks: 0, conversions: 0 },
     facebook: { clicks: 0, conversions: 0 },
@@ -26,7 +26,9 @@ function emptyByPlatform(): PlatformMetrics {
 }
 
 /** Normalize Firestore platform / source strings to our channel keys */
-function normalizePlatform(raw: unknown): ArenaPlatformKey | null {
+export function normalizeAnalyticsPlatform(
+  raw: unknown
+): ArenaPlatformKey | null {
   const s = String(raw ?? "")
     .trim()
     .toLowerCase();
@@ -37,32 +39,27 @@ function normalizePlatform(raw: unknown): ArenaPlatformKey | null {
 }
 
 /**
- * Fetch `clicks_analytics` for an affiliate and group by platform.
+ * Pure aggregation over `clicks_analytics` documents.
  * Supports (a) aggregate rows with numeric `clicks` / `conversions`, or
  * (b) per-event rows with `eventType` / `type` of `click` | `conversion`.
+ *
+ * Totals include events with an unknown platform; channel buckets only count
+ * recognized Arena platforms.
  */
-export async function fetchClicksAnalyticsGrouped(
-  db: Firestore,
-  affiliateId: string
-): Promise<{
+export function summarizeClicksAnalyticsDocs(
+  docs: Array<Record<string, unknown>>
+): {
   byPlatform: PlatformMetrics;
   totalClicks: number;
   totalConversions: number;
-}> {
-  const q = query(
-    collection(db, "clicks_analytics"),
-    where("affiliateId", "==", affiliateId)
-  );
-
-  const snap = await getDocs(q);
+} {
   const byPlatform = emptyByPlatform();
   let totalClicks = 0;
   let totalConversions = 0;
 
-  snap.forEach((docSnap) => {
-    const d = docSnap.data() as Record<string, unknown>;
+  for (const d of docs) {
     const platformRaw = d.platform ?? d.source;
-    const pk = normalizePlatform(platformRaw);
+    const pk = normalizeAnalyticsPlatform(platformRaw);
 
     const hasAggregate =
       typeof d.clicks === "number" ||
@@ -79,26 +76,46 @@ export async function fetchClicksAnalyticsGrouped(
         byPlatform[pk].clicks += c;
         byPlatform[pk].conversions += v;
       }
-      return;
+      continue;
     }
 
     const kind = String(d.eventType ?? d.type ?? "")
       .trim()
       .toLowerCase();
-    if (!pk) return;
 
     if (kind === "click" || kind === "clicks") {
-      byPlatform[pk].clicks += 1;
       totalClicks += 1;
+      if (pk) byPlatform[pk].clicks += 1;
     } else if (
       kind === "conversion" ||
       kind === "conversions" ||
       kind === "convert"
     ) {
-      byPlatform[pk].conversions += 1;
       totalConversions += 1;
+      if (pk) byPlatform[pk].conversions += 1;
     }
-  });
+  }
 
   return { byPlatform, totalClicks, totalConversions };
+}
+
+/**
+ * Fetch `clicks_analytics` for an affiliate and group by platform.
+ */
+export async function fetchClicksAnalyticsGrouped(
+  db: Firestore,
+  affiliateId: string
+): Promise<{
+  byPlatform: PlatformMetrics;
+  totalClicks: number;
+  totalConversions: number;
+}> {
+  const q = query(
+    collection(db, "clicks_analytics"),
+    where("affiliateId", "==", affiliateId)
+  );
+
+  const snap = await getDocs(q);
+  const docs = snap.docs.map((docSnap) => docSnap.data() as Record<string, unknown>);
+  return summarizeClicksAnalyticsDocs(docs);
 }

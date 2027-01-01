@@ -34,9 +34,9 @@ function LeaderboardSkeleton() {
 }
 
 function formatBonus(idx: number): string | null {
-  if (idx === 0) return "+5% Monthly Bonus";
-  if (idx === 1) return "+3% Monthly Bonus";
-  if (idx === 2) return "+2% Monthly Bonus";
+  if (idx === 0) return "All-time #1";
+  if (idx === 1) return "All-time #2";
+  if (idx === 2) return "All-time #3";
   return null;
 }
 
@@ -103,8 +103,8 @@ export default function LeaderboardPage() {
         <p className="mt-2 max-w-2xl text-sm text-zinc-500">
           Live rankings from Firestore <code className="text-zinc-600">users</code> where{" "}
           <code className="text-zinc-600">role == &quot;affiliate&quot;</code>, sorted by{" "}
-          <code className="text-zinc-600">earnings.directBonus</code> (monthly direct sales
-          volume).
+          <code className="text-zinc-600">earnings.directBonus</code> (all-time attributed order
+          volume — nothing resets this counter monthly).
         </p>
       </div>
 
@@ -117,7 +117,8 @@ export default function LeaderboardPage() {
             <div>
               <CardTitle className="text-lg">Top affiliates</CardTitle>
               <CardDescription>
-                Higher direct bonus volume ranks you toward seasonal co-marketing unlocks.
+                Ranked by all-time direct sales volume written to{" "}
+                <code className="text-zinc-500">earnings.directBonus</code>.
               </CardDescription>
             </div>
           </div>

@@ -68,13 +68,15 @@ async function main() {
     affiliateProfileId: SEED.affiliate.uid,
     createdAt: FieldValue.serverTimestamp(),
     earnings: {
-      directBonus: 250,
-      pendingFirstSale: 25,
+      // Matches the $100 seeded order (all-time volume; never reset monthly)
+      directBonus: 100,
+      pendingFirstSale: 10,
       pendingCarbon: 0,
       pendingTimber: 0,
       paidOut: 0,
     },
-    stats: { clicks: 12, conversions: 1, earningsUsd: 25 },
+    // Denormalized counters kept in sync with clicks_analytics + commissions seed
+    stats: { clicks: 1, conversions: 1, earningsUsd: 10 },
   });
 
   await db.collection("affiliateProfiles").doc(SEED.affiliate.uid).set({
@@ -84,13 +86,13 @@ async function main() {
     referralId: SEED.affiliate.referralId,
     createdAt: FieldValue.serverTimestamp(),
     earnings: {
-      directBonus: 250,
-      pendingFirstSale: 25,
+      directBonus: 100,
+      pendingFirstSale: 10,
       pendingCarbon: 0,
       pendingTimber: 0,
       paidOut: 0,
     },
-    stats: { clicks: 12, conversions: 1, earningsUsd: 25 },
+    stats: { clicks: 1, conversions: 1, earningsUsd: 10 },
   });
 
   // Existing Arena company account — must NOT be overwritten by registration
@@ -140,6 +142,15 @@ async function main() {
     eventType: "click",
     platform: "instagram",
     source: "instagram",
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  await db.collection("clicks_analytics").doc("conversion-seed-1").set({
+    affiliateId: SEED.affiliate.uid,
+    eventType: "conversion",
+    platform: "instagram",
+    source: "instagram",
+    orderId: SEED.orderId,
     createdAt: FieldValue.serverTimestamp(),
   });
 

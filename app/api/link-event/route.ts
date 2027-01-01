@@ -509,7 +509,7 @@ export async function POST(request: NextRequest) {
         "stats.conversions": FieldValue.increment(1),
         "stats.earningsUsd": FieldValue.increment(commissionAmount),
         "earnings.pendingFirstSale": FieldValue.increment(commissionAmount),
-        // Leaderboard sorts on directBonus (monthly direct sales volume proxy)
+        // Leaderboard sorts on directBonus (all-time attributed order volume)
         "earnings.directBonus": FieldValue.increment(orderAmountUsd),
       });
 

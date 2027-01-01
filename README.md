@@ -58,7 +58,7 @@ Document ID = Firebase Auth UID.
 - `role`: `"affiliate"` for dashboard access.
 - `displayName`, `email`, `referralId`, `createdAt`.
 - `earnings.directBonus` (number) — accumulated direct sales volume for leaderboard sorting; nothing resets it monthly.
-- `stats.clicks`, `stats.conversions`, `stats.earningsUsd` — optional aggregates for the overview.
+- `stats.clicks`, `stats.conversions`, `stats.earningsUsd` — denormalized counters written by `/api/link-event`. Overview and Links do **not** read these; they aggregate `clicks_analytics` and `commissions` so both views stay consistent.
 
 Legacy `affiliates/{uid}` documents are copied once into `users/{uid}` on first login if present.
 

@@ -27,13 +27,14 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/AuthContext";
 import { buildArenaJoinUrl } from "@/lib/arena";
 import { ARENA_JOIN_PATH_LABEL } from "@/lib/branding";
-import { fetchClicksAnalyticsGrouped } from "@/lib/clicks-analytics";
+import { type PlatformMetrics } from "@/lib/clicks-analytics";
 import { resolveAffiliateReferralCode } from "@/lib/referral";
 import {
   ARENA_PLATFORM_KEYS,
   ARENA_PLATFORM_LABELS,
   type ArenaPlatformKey,
 } from "@/lib/platforms";
+import { fetchPartnerPerformance } from "@/lib/partner-performance";
 import { getFirebaseClients } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
@@ -49,27 +50,54 @@ function AnalyticsSkeleton() {
   );
 }
 
+function formatUsd(n: number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
+}
+
 type MetricsBlockProps = {
   clicks: number;
   conversions: number;
+  earningsUsd?: number;
+  showEarnings?: boolean;
 };
 
-function MetricsBlock({ clicks, conversions }: MetricsBlockProps) {
+function MetricsBlock({
+  clicks,
+  conversions,
+  earningsUsd = 0,
+  showEarnings = false,
+}: MetricsBlockProps) {
   const rate =
     clicks > 0 ? Math.round((conversions / clicks) * 1000) / 10 : 0;
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div
+        className={cn(
+          "grid gap-3",
+          showEarnings ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
+        )}
+      >
         <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Total clicks</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {clicks.toLocaleString()}
+          </p>
+          <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-600">
+            All-time
           </p>
         </div>
         <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Conversions</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {conversions.toLocaleString()}
+          </p>
+          <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-600">
+            All-time
           </p>
         </div>
         <div className="rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs">
@@ -78,6 +106,17 @@ function MetricsBlock({ clicks, conversions }: MetricsBlockProps) {
             {rate}%
           </p>
         </div>
+        {showEarnings ? (
+          <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
+            <p className="text-zinc-500">Est. earnings</p>
+            <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
+              {formatUsd(earningsUsd)}
+            </p>
+            <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-600">
+              Commissions ledger
+            </p>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -95,11 +134,10 @@ export default function DashboardLinksPage() {
 
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
-  const [byPlatform, setByPlatform] = useState<
-    Awaited<ReturnType<typeof fetchClicksAnalyticsGrouped>>["byPlatform"] | null
-  >(null);
+  const [byPlatform, setByPlatform] = useState<PlatformMetrics | null>(null);
   const [totalClicks, setTotalClicks] = useState(0);
   const [totalConversions, setTotalConversions] = useState(0);
+  const [earningsUsd, setEarningsUsd] = useState(0);
 
   const refreshAnalytics = useCallback(async () => {
     if (!uid) return;
@@ -111,10 +149,12 @@ export default function DashboardLinksPage() {
     setAnalyticsLoading(true);
     setAnalyticsError(null);
     try {
-      const result = await fetchClicksAnalyticsGrouped(clients.db, uid);
+      // Same source as Overview: clicks_analytics + commissions ledger.
+      const result = await fetchPartnerPerformance(clients.db, uid);
       setByPlatform(result.byPlatform);
-      setTotalClicks(result.totalClicks);
-      setTotalConversions(result.totalConversions);
+      setTotalClicks(result.clicks);
+      setTotalConversions(result.conversions);
+      setEarningsUsd(result.earningsUsd);
     } catch (e) {
       console.error(e);
       setAnalyticsError(
@@ -123,6 +163,7 @@ export default function DashboardLinksPage() {
       setByPlatform(null);
       setTotalClicks(0);
       setTotalConversions(0);
+      setEarningsUsd(0);
     } finally {
       setAnalyticsLoading(false);
     }
@@ -166,8 +207,10 @@ export default function DashboardLinksPage() {
         <h2 className="mt-2 text-2xl font-semibold text-white">Links & analytics</h2>
         <p className="mt-2 max-w-2xl text-sm text-zinc-500">
           Share your standalone referral code or per-channel Arena join URLs. The same code powers{" "}
-          <code className="font-mono text-zinc-400">aff=</code> on every generated link. Analytics
-          pull from <code className="text-zinc-400">clicks_analytics</code> for your affiliate ID.
+          <code className="font-mono text-zinc-400">aff=</code> on every generated link. Totals match
+          Overview: all-time traffic from{" "}
+          <code className="text-zinc-400">clicks_analytics</code> and earnings from the commissions
+          ledger.
         </p>
       </div>
 
@@ -327,7 +370,8 @@ export default function DashboardLinksPage() {
                 All channels · Firestore
               </CardTitle>
               <CardDescription>
-                Aggregated clicks and conversions across every tracked source for your UID.
+                All-time clicks, conversions and commission earnings for your affiliate ID — the
+                same figures shown on Overview.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -337,6 +381,8 @@ export default function DashboardLinksPage() {
                 <MetricsBlock
                   clicks={totalClicks}
                   conversions={totalConversions}
+                  earningsUsd={earningsUsd}
+                  showEarnings
                 />
               )}
             </CardContent>

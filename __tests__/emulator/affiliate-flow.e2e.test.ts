@@ -292,6 +292,66 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     return tokenJson.idToken!;
   }
 
+  it("Overview and Links performance share clicks_analytics + commissions", async () => {
+    const { buildPartnerPerformance } = await import(
+      "@/lib/partner-performance"
+    );
+    const analyticsSnap = await db
+      .collection("clicks_analytics")
+      .where("affiliateId", "==", affiliateUid)
+      .get();
+    const commissionSnap = await db
+      .collection("commissions")
+      .where("affiliateId", "==", affiliateUid)
+      .get();
+
+    // Intentionally diverge denormalized users.stats from the event log —
+    // both dashboard views must ignore this document.
+    await db.collection("users").doc(affiliateUid).update({
+      "stats.clicks": 999,
+      "stats.conversions": 999,
+      "stats.earningsUsd": 999,
+    });
+
+    const performance = buildPartnerPerformance({
+      analyticsDocs: analyticsSnap.docs.map(
+        (d) => d.data() as Record<string, unknown>
+      ),
+      commissions: commissionSnap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          affiliateId: String(data.affiliateId ?? ""),
+          orderId: data.orderId ? String(data.orderId) : null,
+          buyerId: data.buyerId ? String(data.buyerId) : null,
+          orderAmountUsd: Number(data.orderAmountUsd ?? 0),
+          commissionType: "first_sale" as const,
+          commissionRate: Number(data.commissionRate ?? 0.1),
+          commissionAmountUsd: Number(data.commissionAmountUsd ?? 0),
+          status: (data.status as "pending" | "paid" | "cancelled") ?? "pending",
+          createdAt: null,
+          paidAt: null,
+        };
+      }),
+    });
+
+    const userStats = (
+      await db.collection("users").doc(affiliateUid).get()
+    ).data()?.stats;
+    expect(userStats?.clicks).toBe(999);
+    expect(performance.clicks).not.toBe(999);
+    expect(performance.conversions).not.toBe(999);
+    expect(performance.earningsUsd).not.toBe(999);
+
+    // After the conversion e2e test, there is at least one click and one commission.
+    expect(performance.clicks).toBeGreaterThanOrEqual(1);
+    expect(performance.conversions).toBeGreaterThanOrEqual(0);
+    expect(performance.earningsUsd).toBe(
+      performance.earningsSummary.totalPending +
+        performance.earningsSummary.totalPaid
+    );
+  });
+
   it("invite-check accepts a fresh invite and rejects a used one without claiming", async () => {
     const fresh = `INVITE-CHECK-${Date.now()}`;
     await db.collection("invites").doc(`invite-${fresh}`).set({
