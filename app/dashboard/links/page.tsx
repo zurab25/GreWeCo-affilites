@@ -34,7 +34,11 @@ import {
   ARENA_PLATFORM_LABELS,
   type ArenaPlatformKey,
 } from "@/lib/platforms";
-import { fetchPartnerPerformance } from "@/lib/partner-performance";
+import {
+  conversionsLabel,
+  earningsLabel,
+  fetchPartnerPerformance,
+} from "@/lib/partner-performance";
 import { getFirebaseClients } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
@@ -64,6 +68,8 @@ type MetricsBlockProps = {
   conversions: number;
   earningsUsd?: number;
   showEarnings?: boolean;
+  reversals?: number;
+  reviewUsd?: number;
 };
 
 function MetricsBlock({
@@ -71,6 +77,8 @@ function MetricsBlock({
   conversions,
   earningsUsd = 0,
   showEarnings = false,
+  reversals = 0,
+  reviewUsd = 0,
 }: MetricsBlockProps) {
   const rate =
     clicks > 0 ? Math.round((conversions / clicks) * 1000) / 10 : 0;
@@ -96,8 +104,8 @@ function MetricsBlock({
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {conversions.toLocaleString()}
           </p>
-          <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-600">
-            All-time
+          <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-500">
+            {conversionsLabel(reversals)}
           </p>
         </div>
         <div className="rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs">
@@ -112,8 +120,8 @@ function MetricsBlock({
             <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
               {formatUsd(earningsUsd)}
             </p>
-            <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-600">
-              Commissions ledger
+            <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-500">
+              {earningsLabel(reviewUsd)}
             </p>
           </div>
         ) : null}
@@ -138,6 +146,8 @@ export default function DashboardLinksPage() {
   const [totalClicks, setTotalClicks] = useState(0);
   const [totalConversions, setTotalConversions] = useState(0);
   const [earningsUsd, setEarningsUsd] = useState(0);
+  const [reversals, setReversals] = useState(0);
+  const [reviewUsd, setReviewUsd] = useState(0);
 
   const refreshAnalytics = useCallback(async () => {
     if (!uid) return;
@@ -155,6 +165,8 @@ export default function DashboardLinksPage() {
       setTotalClicks(result.clicks);
       setTotalConversions(result.conversions);
       setEarningsUsd(result.earningsUsd);
+      setReversals(result.reversals);
+      setReviewUsd(result.underReviewUsd);
     } catch (e) {
       console.error(e);
       setAnalyticsError(
@@ -164,6 +176,8 @@ export default function DashboardLinksPage() {
       setTotalClicks(0);
       setTotalConversions(0);
       setEarningsUsd(0);
+      setReversals(0);
+      setReviewUsd(0);
     } finally {
       setAnalyticsLoading(false);
     }
@@ -208,9 +222,7 @@ export default function DashboardLinksPage() {
         <p className="mt-2 max-w-2xl text-sm text-zinc-500">
           Share your standalone referral code or per-channel Arena join URLs. The same code powers{" "}
           <code className="font-mono text-zinc-400">aff=</code> on every generated link. Totals match
-          Overview: all-time traffic from{" "}
-          <code className="text-zinc-400">clicks_analytics</code> and earnings from the commissions
-          ledger.
+          your Overview.
         </p>
       </div>
 
@@ -367,11 +379,11 @@ export default function DashboardLinksPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 <LineChart className="h-4 w-4 text-[#3DFF8F]" aria-hidden />
-                All channels · Firestore
+                All channels
               </CardTitle>
               <CardDescription>
-                All-time clicks, conversions and commission earnings for your affiliate ID — the
-                same figures shown on Overview.
+                All-time clicks, conversions and commission earnings. Refunded orders are
+                excluded from conversions.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -383,6 +395,8 @@ export default function DashboardLinksPage() {
                   conversions={totalConversions}
                   earningsUsd={earningsUsd}
                   showEarnings
+                  reversals={reversals}
+                  reviewUsd={reviewUsd}
                 />
               )}
             </CardContent>

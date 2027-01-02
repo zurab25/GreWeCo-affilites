@@ -52,12 +52,24 @@ export function summarizeClicksAnalyticsDocs(
   byPlatform: PlatformMetrics;
   totalClicks: number;
   totalConversions: number;
+  totalReversals: number;
 } {
   const byPlatform = emptyByPlatform();
   let totalClicks = 0;
   let totalConversions = 0;
   let totalReversals = 0;
-  const reversalsByPlatform = emptyByPlatform();
+
+  const kindOf = (d: Record<string, unknown>) =>
+    String(d.eventType ?? d.type ?? "")
+      .trim()
+      .toLowerCase();
+  // Match on orderId so a reversal always cancels its own conversion, in the
+  // channel that conversion was counted in.
+  const reversedOrders = new Set(
+    docs
+      .filter((d) => kindOf(d) === "conversion_reversal" && d.orderId)
+      .map((d) => String(d.orderId))
+  );
 
   for (const d of docs) {
     const platformRaw = d.platform ?? d.source;
@@ -81,9 +93,7 @@ export function summarizeClicksAnalyticsDocs(
       continue;
     }
 
-    const kind = String(d.eventType ?? d.type ?? "")
-      .trim()
-      .toLowerCase();
+    const kind = kindOf(d);
 
     if (kind === "click" || kind === "clicks") {
       totalClicks += 1;
@@ -93,27 +103,16 @@ export function summarizeClicksAnalyticsDocs(
       kind === "conversions" ||
       kind === "convert"
     ) {
+      if (d.orderId && reversedOrders.has(String(d.orderId))) {
+        totalReversals += 1;
+        continue;
+      }
       totalConversions += 1;
       if (pk) byPlatform[pk].conversions += 1;
-    } else if (
-      kind === "conversion_reversal" ||
-      kind === "conversion-reversal"
-    ) {
-      // Arena refund clawback — net against conversion events for Overview/Links.
-      totalReversals += 1;
-      if (pk) reversalsByPlatform[pk].conversions += 1;
     }
   }
 
-  totalConversions = Math.max(0, totalConversions - totalReversals);
-  for (const key of Object.keys(byPlatform) as Array<keyof PlatformMetrics>) {
-    byPlatform[key].conversions = Math.max(
-      0,
-      byPlatform[key].conversions - reversalsByPlatform[key].conversions
-    );
-  }
-
-  return { byPlatform, totalClicks, totalConversions };
+  return { byPlatform, totalClicks, totalConversions, totalReversals };
 }
 
 /**
@@ -126,6 +125,7 @@ export async function fetchClicksAnalyticsGrouped(
   byPlatform: PlatformMetrics;
   totalClicks: number;
   totalConversions: number;
+  totalReversals: number;
 }> {
   const q = query(
     collection(db, "clicks_analytics"),

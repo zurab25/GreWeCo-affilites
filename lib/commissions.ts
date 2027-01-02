@@ -24,6 +24,7 @@ export type Commission = {
   createdAt: Date | null;
   paidAt: Date | null;
   note?: string;
+  reversed?: boolean;
 };
 
 export const COMMISSION_RATES = {
@@ -84,6 +85,7 @@ export async function fetchAffiliateCommissions(
       createdAt: parseTimestamp(d.createdAt),
       paidAt: parseTimestamp(d.paidAt),
       note: d.note ? String(d.note) : undefined,
+      reversed: d.reverseReason === "conversion_reversal",
     };
   });
 }

@@ -24,6 +24,10 @@ import {
 export type PartnerPerformance = {
   clicks: number;
   conversions: number;
+  /** Refunded conversions, already excluded from `conversions`. */
+  reversals: number;
+  /** Paid commission on refunded orders; still counted in `earningsUsd`. */
+  underReviewUsd: number;
   /** Pending + paid commission total (cancelled excluded). */
   earningsUsd: number;
   byPlatform: PlatformMetrics;
@@ -34,19 +38,45 @@ export function earningsUsdFromSummary(summary: EarningsSummary): number {
   return summary.totalPending + summary.totalPaid;
 }
 
+export function underReviewUsd(commissions: Commission[]): number {
+  return commissions
+    .filter((c) => c.reversed && c.status !== "cancelled")
+    .reduce((sum, c) => sum + c.commissionAmountUsd, 0);
+}
+
+export function conversionsLabel(reversals: number): string {
+  return reversals > 0
+    ? `All-time · ${reversals} refunded excluded`
+    : "All-time";
+}
+
+export function earningsLabel(reviewUsd: number): string {
+  return reviewUsd > 0
+    ? `Includes $${reviewUsd.toFixed(2)} paid, under review`
+    : "All-time · pending + paid";
+}
+
+function assemble(
+  traffic: ReturnType<typeof summarizeClicksAnalyticsDocs>,
+  commissions: Commission[]
+): PartnerPerformance {
+  const earningsSummary = computeEarningsSummary(commissions);
+  return {
+    clicks: traffic.totalClicks,
+    conversions: traffic.totalConversions,
+    reversals: traffic.totalReversals,
+    earningsUsd: earningsUsdFromSummary(earningsSummary),
+    underReviewUsd: underReviewUsd(commissions),
+    byPlatform: traffic.byPlatform,
+    earningsSummary,
+  };
+}
+
 export function buildPartnerPerformance(args: {
   analyticsDocs: Array<Record<string, unknown>>;
   commissions: Commission[];
 }): PartnerPerformance {
-  const traffic = summarizeClicksAnalyticsDocs(args.analyticsDocs);
-  const earningsSummary = computeEarningsSummary(args.commissions);
-  return {
-    clicks: traffic.totalClicks,
-    conversions: traffic.totalConversions,
-    earningsUsd: earningsUsdFromSummary(earningsSummary),
-    byPlatform: traffic.byPlatform,
-    earningsSummary,
-  };
+  return assemble(summarizeClicksAnalyticsDocs(args.analyticsDocs), args.commissions);
 }
 
 export async function fetchPartnerPerformance(
@@ -57,12 +87,5 @@ export async function fetchPartnerPerformance(
     fetchClicksAnalyticsGrouped(db, affiliateId),
     fetchAffiliateCommissions(db, affiliateId),
   ]);
-  const earningsSummary = computeEarningsSummary(commissions);
-  return {
-    clicks: traffic.totalClicks,
-    conversions: traffic.totalConversions,
-    earningsUsd: earningsUsdFromSummary(earningsSummary),
-    byPlatform: traffic.byPlatform,
-    earningsSummary,
-  };
+  return assemble(traffic, commissions);
 }

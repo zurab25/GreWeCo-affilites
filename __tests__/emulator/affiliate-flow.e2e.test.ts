@@ -292,80 +292,104 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     return tokenJson.idToken!;
   }
 
-  it("conversion_reversal voids commission, reverses directBonus, and stays idempotent", async () => {
+  async function sendReversal(
+    fields: { affiliateId?: string; orderId: string },
+    opts: { ageSeconds?: number; signature?: string | null; bearer?: string } = {}
+  ) {
     const { POST } = await import("@/app/api/link-event/route");
-    const timestamp = Math.floor(Date.now() / 1000);
+    const timestamp = Math.floor(Date.now() / 1000) - (opts.ageSeconds ?? 0);
+    // Same shape and headers as Arena's outbox delivery.
     const payload = {
-      eventType: "conversion_reversal" as const,
-      affiliateId: referralId,
-      orderId,
+      eventType: "conversion_reversal",
+      affiliateId: fields.affiliateId ?? referralId,
+      orderId: fields.orderId,
       buyerId: "buyer-e2e",
+      source: "instagram",
       timestamp,
-      platform: "instagram",
     };
-    const signature = signPayload(payload);
-    const headers = {
-      "content-type": "application/json",
-      origin: "https://arena.grew.eco",
-      "x-grew-signature": signature,
-      "x-grew-timestamp": String(timestamp),
-    };
-    const body = JSON.stringify(payload);
-
-    const before = (await db.collection("users").doc(affiliateUid).get()).data()!;
-    const beforeBonus = Number(before.earnings?.directBonus ?? 0);
-    const beforePending = Number(before.earnings?.pendingFirstSale ?? 0);
-
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts.signature !== null) {
+      headers["X-Grew-Signature"] = opts.signature ?? signPayload(payload);
+      headers["X-Grew-Timestamp"] = String(timestamp);
+    }
+    if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
     const res = await POST(
       new Request("http://localhost/api/link-event", {
         method: "POST",
         headers,
-        body,
+        body: JSON.stringify(payload),
       }) as never
     );
-    const data = await res.json();
-    expect(res.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.voided).toBe(true);
-    expect(data.needsAdminReview).toBe(false);
-    expect(data.commissionId).toBe(`commission-${orderId}`);
+    return { status: res.status, data: await res.json() };
+  }
 
-    const commission = await db
-      .collection("commissions")
-      .doc(`commission-${orderId}`)
-      .get();
-    expect(commission.data()?.status).toBe("cancelled");
-    expect(commission.data()?.reverseReason).toBe("conversion_reversal");
+  const userData = async () =>
+    (await db.collection("users").doc(affiliateUid).get()).data()!;
+  const commissionRef = (id: string) =>
+    db.collection("commissions").doc(`commission-${id}`);
 
-    const after = (await db.collection("users").doc(affiliateUid).get()).data()!;
-    expect(Number(after.earnings?.directBonus)).toBe(beforeBonus - 200);
-    expect(Number(after.earnings?.pendingFirstSale)).toBe(beforePending - 20);
+  it("rejects unsigned, badly signed, expired and token-only reversals", async () => {
+    const bad = await sendReversal({ orderId }, { signature: "00".repeat(32) });
+    expect(bad.status).toBe(401);
+    expect(bad.data.code).toBe("INVALID_SIGNATURE");
 
-    const analytics = await db
-      .collection("clicks_analytics")
-      .doc(`conversion-reversal-${orderId}`)
-      .get();
-    expect(analytics.exists).toBe(true);
+    const stale = await sendReversal({ orderId }, { ageSeconds: 600 });
+    expect(stale.status).toBe(401);
+    expect(stale.data.code).toBe("INVALID_SIGNATURE");
 
-    const res2 = await POST(
-      new Request("http://localhost/api/link-event", {
-        method: "POST",
-        headers,
-        body,
-      }) as never
+    const unsigned = await sendReversal(
+      { orderId, affiliateId: "NOPE" },
+      { signature: null }
     );
-    const data2 = await res2.json();
-    expect(data2.duplicate || data2.alreadyExists).toBe(true);
-    expect(Number((await db.collection("users").doc(affiliateUid).get()).data()
-      ?.earnings?.directBonus)).toBe(beforeBonus - 200);
+    expect(unsigned.status).toBe(401);
+
+    await auth.setCustomUserClaims(affiliateUid, { admin: true });
+    const tokenOnly = await sendReversal(
+      { orderId },
+      { signature: null, bearer: await idTokenFor(affiliateUid) }
+    );
+    await auth.setCustomUserClaims(affiliateUid, null);
+    expect(tokenOnly.status).toBe(401);
+    expect(tokenOnly.data.code).toBe("AUTH_REQUIRED");
+
+    expect((await commissionRef(orderId).get()).data()?.status).toBe("pending");
+  });
+
+  it("conversion_reversal voids commission, reverses directBonus, and stays idempotent", async () => {
+    const [a, b] = await Promise.all([
+      sendReversal({ orderId }),
+      sendReversal({ orderId }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect([a.data.duplicate, b.data.duplicate].sort()).toEqual([false, true]);
+    const first = a.data.duplicate ? b.data : a.data;
+    expect(first).toMatchObject({
+      success: true,
+      voided: true,
+      needsAdminReview: false,
+      commissionId: `commission-${orderId}`,
+      eventId: `conversion-reversal-${orderId}`,
+    });
+
+    const commission = (await commissionRef(orderId).get()).data();
+    expect(commission?.status).toBe("cancelled");
+    expect(commission?.reverseReason).toBe("conversion_reversal");
+
+    const replay = await sendReversal({ orderId });
+    expect(replay.data).toMatchObject({ duplicate: true, alreadyExists: true });
+
+    const after = await userData();
+    expect(after.earnings.directBonus).toBe(0);
+    expect(after.earnings.pendingFirstSale).toBe(0);
+    expect(after.stats.conversions).toBe(0);
   });
 
   it("conversion_reversal flags paid commissions for admin review without negative payouts", async () => {
     const paidOrderId = `order-paid-${runId}`;
-    await db.collection("commissions").doc(`commission-${paidOrderId}`).set({
+    await commissionRef(paidOrderId).set({
       affiliateId: affiliateUid,
       orderId: paidOrderId,
-      buyerId: "buyer-paid",
+      buyerId: "buyer-e2e",
       orderAmountUsd: 80,
       commissionType: "first_sale",
       commissionRate: 0.1,
@@ -373,130 +397,72 @@ describe.runIf(ready)("emulator affiliate flow", () => {
       status: "paid",
       createdAt: FieldValue.serverTimestamp(),
     });
+    await db.collection("clicks_analytics").add({
+      affiliateId: affiliateUid,
+      eventType: "conversion",
+      platform: "youtube",
+      orderId: paidOrderId,
+      createdAt: FieldValue.serverTimestamp(),
+    });
     await db.collection("users").doc(affiliateUid).update({
-      "earnings.directBonus": FieldValue.increment(80),
-      "stats.conversions": FieldValue.increment(1),
-      "stats.earningsUsd": FieldValue.increment(8),
+      "earnings.directBonus": 80,
+      "stats.conversions": 1,
+      "stats.earningsUsd": 8,
     });
 
-    const { POST } = await import("@/app/api/link-event/route");
-    const timestamp = Math.floor(Date.now() / 1000);
-    const payload = {
-      eventType: "conversion_reversal" as const,
-      affiliateId: referralId,
-      orderId: paidOrderId,
-      buyerId: "buyer-paid",
-      timestamp,
-    };
-    const res = await POST(
-      new Request("http://localhost/api/link-event", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: "https://arena.grew.eco",
-          "x-grew-signature": signPayload(payload),
-          "x-grew-timestamp": String(timestamp),
-        },
-        body: JSON.stringify(payload),
-      }) as never
-    );
-    const data = await res.json();
+    const res = await sendReversal({ orderId: paidOrderId });
     expect(res.status).toBe(200);
-    expect(data.needsAdminReview).toBe(true);
+    expect(res.data).toMatchObject({ voided: false, needsAdminReview: true });
 
-    const commission = await db
-      .collection("commissions")
-      .doc(`commission-${paidOrderId}`)
-      .get();
-    expect(commission.data()?.status).toBe("cancelled");
-    expect(commission.data()?.needsAdminReview).toBe(true);
+    const commission = (await commissionRef(paidOrderId).get()).data();
+    expect(commission).toMatchObject({ status: "paid", needsAdminReview: true });
 
     const ops = await db
       .collection("ops")
       .doc(`commission_clawback_${paidOrderId}`)
       .get();
-    expect(ops.exists).toBe(true);
-    expect(ops.data()?.autoPayoutReversed).toBe(false);
-    expect(ops.data()?.status).toBe("needs_review");
-  });
-
-  it("conversion_reversal ignores unknown partners and orders safely", async () => {
-    const { POST } = await import("@/app/api/link-event/route");
-    const timestamp = Math.floor(Date.now() / 1000);
-    const unknownPartner = {
-      eventType: "conversion_reversal" as const,
-      affiliateId: "NO-SUCH-PARTNER",
-      orderId: "order-missing",
-      buyerId: "buyer",
-      timestamp,
-    };
-    const partnerRes = await POST(
-      new Request("http://localhost/api/link-event", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: "https://arena.grew.eco",
-          "x-grew-signature": signPayload(unknownPartner),
-          "x-grew-timestamp": String(timestamp),
-        },
-        body: JSON.stringify(unknownPartner),
-      }) as never
-    );
-    expect(partnerRes.status).toBe(200);
-    expect(await partnerRes.json()).toMatchObject({
-      ignored: true,
-      reason: "UNKNOWN_PARTNER",
+    expect(ops.data()).toMatchObject({
+      type: "commission_clawback_review",
+      commissionAmountUsd: 8,
+      acknowledged: false,
     });
 
-    const unknownOrder = {
-      eventType: "conversion_reversal" as const,
-      affiliateId: referralId,
-      orderId: `order-never-${runId}`,
-      buyerId: "buyer",
-      timestamp,
-    };
-    const orderRes = await POST(
-      new Request("http://localhost/api/link-event", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: "https://arena.grew.eco",
-          "x-grew-signature": signPayload(unknownOrder),
-          "x-grew-timestamp": String(timestamp),
-        },
-        body: JSON.stringify(unknownOrder),
-      }) as never
-    );
-    expect(orderRes.status).toBe(200);
-    expect(await orderRes.json()).toMatchObject({
-      ignored: true,
-      reason: "COMMISSION_NOT_FOUND",
-    });
+    const ledger = await db
+      .collection("commissions")
+      .where("affiliateId", "==", affiliateUid)
+      .get();
+    expect(ledger.size).toBe(2);
+    expect(ledger.docs.every((d) => d.data().commissionAmountUsd >= 0)).toBe(true);
+
+    const after = await userData();
+    expect(after.earnings.directBonus).toBe(0);
+    expect(after.earnings.pendingFirstSale).toBe(0);
+
+    const again = await sendReversal({ orderId: paidOrderId });
+    expect(again.data).toMatchObject({ duplicate: true, needsAdminReview: true });
   });
 
-  it("rejects conversion_reversal with a bad HMAC signature", async () => {
-    const { POST } = await import("@/app/api/link-event/route");
-    const timestamp = Math.floor(Date.now() / 1000);
-    const res = await POST(
-      new Request("http://localhost/api/link-event", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: "https://arena.grew.eco",
-          "x-grew-signature": "00".repeat(32),
-          "x-grew-timestamp": String(timestamp),
-        },
-        body: JSON.stringify({
-          eventType: "conversion_reversal",
-          affiliateId: referralId,
-          orderId,
-          buyerId: "buyer-e2e",
-          timestamp,
-        }),
-      }) as never
-    );
-    expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ code: "INVALID_SIGNATURE" });
+  it("ignores unknown partners, unknown orders and other partners' commissions", async () => {
+    const otherOrderId = `order-other-${runId}`;
+    await commissionRef(otherOrderId).set({
+      affiliateId: "someone-else",
+      orderId: otherOrderId,
+      orderAmountUsd: 50,
+      commissionAmountUsd: 5,
+      status: "pending",
+    });
+
+    const cases: Array<[{ affiliateId?: string; orderId: string }, string]> = [
+      [{ affiliateId: `MISSING${runId}`, orderId }, "UNKNOWN_PARTNER"],
+      [{ orderId: `missing-${runId}` }, "COMMISSION_NOT_FOUND"],
+      [{ orderId: otherOrderId }, "AFFILIATE_MISMATCH"],
+    ];
+    for (const [fields, reason] of cases) {
+      const res = await sendReversal(fields);
+      expect(res.status).toBe(200);
+      expect(res.data).toMatchObject({ ignored: true, reason });
+    }
+    expect((await commissionRef(otherOrderId).get()).data()?.status).toBe("pending");
   });
 
   it("Overview and Links performance share clicks_analytics + commissions", async () => {
@@ -538,6 +504,7 @@ describe.runIf(ready)("emulator affiliate flow", () => {
           status: (data.status as "pending" | "paid" | "cancelled") ?? "pending",
           createdAt: null,
           paidAt: null,
+          reversed: data.reverseReason === "conversion_reversal",
         };
       }),
     });
@@ -550,9 +517,12 @@ describe.runIf(ready)("emulator affiliate flow", () => {
     expect(performance.conversions).not.toBe(999);
     expect(performance.earningsUsd).not.toBe(999);
 
-    // After the conversion e2e test, there is at least one click and one commission.
+    // Both conversions above were reversed; only the paid one stays in earnings.
     expect(performance.clicks).toBeGreaterThanOrEqual(1);
-    expect(performance.conversions).toBeGreaterThanOrEqual(0);
+    expect(performance.conversions).toBe(0);
+    expect(performance.reversals).toBe(2);
+    expect(performance.earningsUsd).toBe(8);
+    expect(performance.underReviewUsd).toBe(8);
     expect(performance.earningsUsd).toBe(
       performance.earningsSummary.totalPending +
         performance.earningsSummary.totalPaid

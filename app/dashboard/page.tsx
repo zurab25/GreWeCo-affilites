@@ -9,7 +9,11 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/context/AuthContext";
 import { getFirebaseClients } from "@/lib/firebase";
-import { fetchPartnerPerformance } from "@/lib/partner-performance";
+import {
+  conversionsLabel,
+  earningsLabel,
+  fetchPartnerPerformance,
+} from "@/lib/partner-performance";
 
 function formatUsd(n: number) {
   return new Intl.NumberFormat("en-US", {
@@ -42,6 +46,8 @@ export default function DashboardOverviewPage() {
   const [clicks, setClicks] = useState(0);
   const [conversions, setConversions] = useState(0);
   const [earningsUsd, setEarningsUsd] = useState(0);
+  const [reversals, setReversals] = useState(0);
+  const [reviewUsd, setReviewUsd] = useState(0);
 
   const load = useCallback(async () => {
     if (!uid) return;
@@ -57,6 +63,8 @@ export default function DashboardOverviewPage() {
       setClicks(performance.clicks);
       setConversions(performance.conversions);
       setEarningsUsd(performance.earningsUsd);
+      setReversals(performance.reversals);
+      setReviewUsd(performance.underReviewUsd);
     } catch (e) {
       console.error(e);
       setError(
@@ -65,6 +73,8 @@ export default function DashboardOverviewPage() {
       setClicks(0);
       setConversions(0);
       setEarningsUsd(0);
+      setReversals(0);
+      setReviewUsd(0);
     } finally {
       setLoading(false);
     }
@@ -89,9 +99,8 @@ export default function DashboardOverviewPage() {
           <span className="text-zinc-400">GreWeCo command</span>
         </h2>
         <p className="max-w-2xl text-sm leading-relaxed text-zinc-500">
-          All-time performance from the same event log and commission ledger as Links
-          and Earnings — not the denormalized{" "}
-          <code className="text-zinc-400">users.stats</code> counters.
+          All-time performance for your arena.grew.eco referrals. These totals match
+          the Links and Earnings pages.
         </p>
       </div>
 
@@ -108,19 +117,19 @@ export default function DashboardOverviewPage() {
           <StatCard
             label="Referral clicks"
             value={clicks.toLocaleString()}
-            delta="All-time · clicks_analytics"
+            delta="All-time"
             icon={MousePointerClick}
           />
           <StatCard
             label="Conversions"
             value={conversions.toLocaleString()}
-            delta="All-time · clicks_analytics"
+            delta={conversionsLabel(reversals)}
             icon={Eye}
           />
           <StatCard
             label="Est. earnings"
             value={formatUsd(earningsUsd)}
-            delta="All-time · commissions ledger"
+            delta={earningsLabel(reviewUsd)}
             icon={DollarSign}
           />
           <StatCard

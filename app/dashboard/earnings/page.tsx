@@ -212,6 +212,13 @@ export default function EarningsPage() {
                       >
                         {COMMISSION_STATUS_LABELS[c.status]}
                       </span>
+                      {c.reversed ? (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                          {c.status === "cancelled"
+                            ? "Order refunded"
+                            : "Order refunded · under review"}
+                        </span>
+                      ) : null}
                       <span className="text-xs text-zinc-500">
                         {COMMISSION_TYPE_LABELS[c.commissionType]}
                       </span>

@@ -6,64 +6,89 @@ import {
   clawbackOpsDocId,
   CONVERSION_REVERSAL_REASON,
   decideConversionReversal,
+  subtractFloored,
 } from "@/lib/conversion-reversal";
 import { verifyHmacSignature } from "@/app/api/link-event/route";
-import { buildPartnerPerformance } from "@/lib/partner-performance";
+import {
+  buildPartnerPerformance,
+  conversionsLabel,
+  earningsLabel,
+} from "@/lib/partner-performance";
 import type { Commission } from "@/lib/commissions";
 
 describe("decideConversionReversal", () => {
+  const base = {
+    affiliateId: "aff",
+    status: "pending",
+    orderAmountUsd: 100,
+    commissionAmountUsd: 10,
+  };
+  const decide = (o: Partial<Parameters<typeof decideConversionReversal>[2]>) =>
+    decideConversionReversal("commission-1", "aff", { ...base, ...o });
+
   it("ignores a missing commission (unknown order)", () => {
-    expect(decideConversionReversal("commission-x", null)).toEqual({
+    expect(decideConversionReversal("commission-x", "aff", null)).toEqual({
       action: "ignore",
       reason: "COMMISSION_NOT_FOUND",
     });
   });
 
-  it("voids a pending commission without admin review", () => {
-    expect(
-      decideConversionReversal("commission-1", {
-        status: "pending",
-        orderAmountUsd: 100,
-        commissionAmountUsd: 10,
-      })
-    ).toEqual({
-      action: "void",
+  it("ignores another partner's commission", () => {
+    expect(decide({ affiliateId: "other" })).toEqual({
+      action: "ignore",
+      reason: "AFFILIATE_MISMATCH",
+    });
+  });
+
+  it.each(["pending", "approved"])("voids a %s commission", (status) => {
+    expect(decide({ status })).toEqual({
+      action: "reverse",
       commissionId: "commission-1",
-      wasPaid: false,
+      previousStatus: status,
+      nextStatus: "cancelled",
       orderAmountUsd: 100,
+      voidedAmountUsd: 10,
       commissionAmountUsd: 10,
       needsAdminReview: false,
     });
   });
 
-  it("voids a paid commission and flags admin review (no auto negative payout)", () => {
-    const decision = decideConversionReversal("commission-2", {
-      status: "paid",
-      orderAmountUsd: 200,
-      commissionAmountUsd: 20,
-    });
-    expect(decision).toMatchObject({
-      action: "void",
-      wasPaid: true,
+  it("keeps a paid commission paid and flags admin review", () => {
+    expect(decide({ status: "paid" })).toMatchObject({
+      action: "reverse",
+      nextStatus: "paid",
+      voidedAmountUsd: 0,
       needsAdminReview: true,
     });
     expect(clawbackOpsDocId("order-2")).toBe("commission_clawback_order-2");
   });
 
-  it("is idempotent once already reversed", () => {
+  it("does not subtract pending earnings for an already cancelled row", () => {
+    expect(decide({ status: "cancelled" })).toMatchObject({
+      nextStatus: "cancelled",
+      voidedAmountUsd: 0,
+      needsAdminReview: false,
+    });
+  });
+
+  it.each(["cancelled", "paid"])("is idempotent once reversed (%s)", (status) => {
     expect(
-      decideConversionReversal("commission-3", {
-        status: "cancelled",
-        orderAmountUsd: 50,
-        commissionAmountUsd: 5,
+      decide({
+        status,
         reverseReason: CONVERSION_REVERSAL_REASON,
         needsAdminReview: true,
       })
     ).toEqual({
       action: "duplicate",
-      commissionId: "commission-3",
+      commissionId: "commission-1",
       needsAdminReview: true,
     });
+  });
+
+  it("never drives counters below zero", () => {
+    expect(subtractFloored(300, 100)).toBe(200);
+    expect(subtractFloored(40, 100)).toBe(0);
+    expect(subtractFloored(undefined, 100)).toBe(0);
   });
 });
 
@@ -116,13 +141,15 @@ describe("Overview/Links consistency after conversion_reversal", () => {
       { eventType: "conversion", platform: "instagram", orderId: "o1" },
       {
         eventType: "conversion_reversal",
-        platform: "instagram",
+        platform: "youtube",
         orderId: "o1",
       },
     ];
     const traffic = summarizeClicksAnalyticsDocs(analyticsDocs);
     expect(traffic.totalClicks).toBe(1);
     expect(traffic.totalConversions).toBe(0);
+    expect(traffic.byPlatform.instagram.conversions).toBe(0);
+    expect(traffic.byPlatform.youtube.conversions).toBe(0);
 
     const commissions: Commission[] = [
       {
@@ -137,7 +164,7 @@ describe("Overview/Links consistency after conversion_reversal", () => {
         status: "cancelled",
         createdAt: null,
         paidAt: null,
-        note: "Voided after verified refund",
+        reversed: true,
       },
     ];
 
@@ -145,5 +172,29 @@ describe("Overview/Links consistency after conversion_reversal", () => {
     expect(performance.clicks).toBe(1);
     expect(performance.conversions).toBe(0);
     expect(performance.earningsUsd).toBe(0);
+    expect(performance.reversals).toBe(1);
+    expect(performance.underReviewUsd).toBe(0);
+
+    const paid = buildPartnerPerformance({
+      analyticsDocs,
+      commissions: [{ ...commissions[0], status: "paid" }],
+    });
+    expect(paid.earningsUsd).toBe(10);
+    expect(paid.underReviewUsd).toBe(10);
+  });
+
+  it("leaves unrelated conversions alone", () => {
+    const traffic = summarizeClicksAnalyticsDocs([
+      { eventType: "conversion", platform: "x", orderId: "o1" },
+      { eventType: "conversion_reversal", platform: "x", orderId: "o2" },
+    ]);
+    expect(traffic.totalConversions).toBe(1);
+    expect(traffic.totalReversals).toBe(0);
+  });
+
+  it("describes reversals in the shared labels", () => {
+    expect(conversionsLabel(0)).toBe("All-time");
+    expect(conversionsLabel(2)).toContain("2 refunded");
+    expect(earningsLabel(8)).toContain("$8.00");
   });
 });

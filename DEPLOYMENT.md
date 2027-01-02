@@ -251,19 +251,6 @@ minimum latency floor so valid/invalid timing cannot be used to enumerate codes.
 }
 ```
 
-#### Conversion reversal (Arena #11 refund clawback)
-
-Same HMAC headers and message format as conversions, with
-`eventType: "conversion_reversal"` (Arena outbox id `{orderId}__conversion_reversal`).
-
-Behavior:
-- Idempotently voids `commissions/commission-{orderId}` (`status: cancelled`)
-- Writes `clicks_analytics/conversion-reversal-{orderId}` so Overview/Links net the conversion
-- Decrements `earnings.directBonus` by the commission's `orderAmountUsd`
-- If the commission was already `paid`, sets `needsAdminReview` and writes
-  `ops/commission_clawback_{orderId}` — **never** creates a negative payout automatically
-- Unknown partner or missing commission → `200` with `{ ignored: true }` (safe for Arena retries)
-
 **Required headers:**
 - `X-Grew-Signature`: hex-encoded HMAC-SHA256 signature
 - `X-Grew-Timestamp`: Unix timestamp in **seconds** (same as body `timestamp`)
@@ -278,6 +265,19 @@ Example: `"conversion|ABC123|order-1|user-1|1730700000"`
 **Authentication (conversions only):**
 - Option 1: HMAC signature in `X-Grew-Signature` header with `X-Grew-Timestamp`
 - Option 2: Firebase ID token in `Authorization: Bearer <token>` header (requires `email_verified: true`)
+
+#### Conversion reversal (Arena #11 refund clawback)
+
+Same body and HMAC format as a conversion, with `eventType: "conversion_reversal"`.
+Only the HMAC signature is accepted. Amounts come from `commissions/commission-{orderId}`.
+
+- Unpaid commission: set to `cancelled` and removed from pending earnings
+- Paid commission: stays `paid`, gets `needsAdminReview: true`, and
+  `ops/commission_clawback_{orderId}` is written. No negative payout is created
+- `earnings.directBonus` is reduced by the order amount (never below 0)
+- `clicks_analytics/conversion-reversal-{orderId}` excludes the conversion on Overview and Links
+- Repeats return `200` with `duplicate: true`
+- Unknown partner, missing commission or a partner mismatch returns `200` with `ignored: true`
 
 **Security Features:**
 - CORS restricted to `arena.grew.eco` and `affiliates.grew.eco`
