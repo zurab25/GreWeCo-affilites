@@ -251,6 +251,19 @@ minimum latency floor so valid/invalid timing cannot be used to enumerate codes.
 }
 ```
 
+#### Conversion reversal (Arena #11 refund clawback)
+
+Same HMAC headers and message format as conversions, with
+`eventType: "conversion_reversal"` (Arena outbox id `{orderId}__conversion_reversal`).
+
+Behavior:
+- Idempotently voids `commissions/commission-{orderId}` (`status: cancelled`)
+- Writes `clicks_analytics/conversion-reversal-{orderId}` so Overview/Links net the conversion
+- Decrements `earnings.directBonus` by the commission's `orderAmountUsd`
+- If the commission was already `paid`, sets `needsAdminReview` and writes
+  `ops/commission_clawback_{orderId}` — **never** creates a negative payout automatically
+- Unknown partner or missing commission → `200` with `{ ignored: true }` (safe for Arena retries)
+
 **Required headers:**
 - `X-Grew-Signature`: hex-encoded HMAC-SHA256 signature
 - `X-Grew-Timestamp`: Unix timestamp in **seconds** (same as body `timestamp`)

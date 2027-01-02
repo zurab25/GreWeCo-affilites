@@ -56,6 +56,8 @@ export function summarizeClicksAnalyticsDocs(
   const byPlatform = emptyByPlatform();
   let totalClicks = 0;
   let totalConversions = 0;
+  let totalReversals = 0;
+  const reversalsByPlatform = emptyByPlatform();
 
   for (const d of docs) {
     const platformRaw = d.platform ?? d.source;
@@ -93,7 +95,22 @@ export function summarizeClicksAnalyticsDocs(
     ) {
       totalConversions += 1;
       if (pk) byPlatform[pk].conversions += 1;
+    } else if (
+      kind === "conversion_reversal" ||
+      kind === "conversion-reversal"
+    ) {
+      // Arena refund clawback — net against conversion events for Overview/Links.
+      totalReversals += 1;
+      if (pk) reversalsByPlatform[pk].conversions += 1;
     }
+  }
+
+  totalConversions = Math.max(0, totalConversions - totalReversals);
+  for (const key of Object.keys(byPlatform) as Array<keyof PlatformMetrics>) {
+    byPlatform[key].conversions = Math.max(
+      0,
+      byPlatform[key].conversions - reversalsByPlatform[key].conversions
+    );
   }
 
   return { byPlatform, totalClicks, totalConversions };

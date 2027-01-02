@@ -79,7 +79,7 @@ The Firebase project is shared with Arena, and **Arena owns the Firestore rules 
 
 - `POST /api/invite-check` — validates an invite without claiming it (signup pre-flight, 10 checks per minute per IP and instance).
 - `POST /api/partner-registration` — claims an invite and creates the partner profile (requires `email_verified`).
-- `POST /api/link-event` — `code_check`, `click` and `conversion` events from Arena. See `DEPLOYMENT.md`.
+- `POST /api/link-event` — `code_check`, `click`, `conversion` and `conversion_reversal` events from Arena. See `DEPLOYMENT.md`.
 
 ## Cloud Functions
 
