@@ -20,6 +20,7 @@ export const metadata: Metadata = {
 };
 
 const OFFICIAL_PALETTE = [
+  { name: "Neon Green", hex: BRAND_COLORS.neonGreen },
   { name: "Forest Green", hex: BRAND_COLORS.forestGreen },
   { name: "Stone Gray", hex: BRAND_COLORS.stoneGray },
   { name: "Abyss Blue", hex: BRAND_COLORS.abyssBlue },
@@ -57,7 +58,7 @@ export default function BrandPage() {
           </Link>
         </header>
 
-        <Card className="glass-card neon-border-cyan border-cyan-500/10">
+        <Card className="glass-card neon-border border-[#3DFF8F]/10">
           <CardHeader>
             <CardTitle className="text-lg">Logo</CardTitle>
             <CardDescription>

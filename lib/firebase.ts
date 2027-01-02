@@ -1,7 +1,18 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import { getAnalytics, isSupported, type Analytics } from "firebase/analytics";
-import { getAuth, type Auth } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth";
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  type Firestore,
+} from "firebase/firestore";
+
+import {
+  EMULATOR_DEFAULTS,
+  isAuthEmulatorEnabled,
+  isEmulatorMode,
+  isFirestoreEmulatorEnabled,
+} from "@/lib/emulator";
 
 export type FirebaseConfig = {
   apiKey: string;
@@ -46,10 +57,11 @@ export function isFirebaseConfigured(): boolean {
 
 let _clients: FirebaseClients | null = null;
 let _analyticsInitStarted = false;
+let _emulatorsConnected = false;
 
 async function initAnalytics(app: FirebaseApp): Promise<Analytics | null> {
   const measurementId = process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID;
-  if (!measurementId) return null;
+  if (!measurementId || isEmulatorMode()) return null;
 
   try {
     const supported = await isSupported();
@@ -58,6 +70,38 @@ async function initAnalytics(app: FirebaseApp): Promise<Analytics | null> {
   } catch {
     return null;
   }
+}
+
+function connectEmulatorsIfNeeded(auth: Auth, db: Firestore) {
+  if (_emulatorsConnected) return;
+  if (!isEmulatorMode() && !isAuthEmulatorEnabled() && !isFirestoreEmulatorEnabled()) {
+    return;
+  }
+
+  const authHost =
+    process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST ||
+    process.env.FIREBASE_AUTH_EMULATOR_HOST ||
+    EMULATOR_DEFAULTS.authHost;
+  const firestoreHost =
+    process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST ||
+    process.env.FIRESTORE_EMULATOR_HOST ||
+    EMULATOR_DEFAULTS.firestoreHost;
+
+  try {
+    connectAuthEmulator(auth, `http://${authHost}`, { disableWarnings: true });
+  } catch {
+    // Already connected
+  }
+
+  const [host, portStr] = firestoreHost.split(":");
+  const port = Number(portStr) || 8080;
+  try {
+    connectFirestoreEmulator(db, host, port, { mockUserToken: undefined });
+  } catch {
+    // Already connected
+  }
+
+  _emulatorsConnected = true;
 }
 
 /**
@@ -82,15 +126,19 @@ export function getFirebaseClients(): FirebaseClients | null {
   };
 
   const app = getApps().length > 0 ? getApp() : initializeApp(config);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  connectEmulatorsIfNeeded(auth, db);
 
   _clients = {
     app,
-    auth: getAuth(app),
-    db: getFirestore(app),
+    auth,
+    db,
     analytics: null,
   };
 
-  if (!_analyticsInitStarted && raw.measurementId) {
+  if (!_analyticsInitStarted && raw.measurementId && !isEmulatorMode()) {
     _analyticsInitStarted = true;
     void initAnalytics(app).then((analytics) => {
       if (_clients && analytics) {

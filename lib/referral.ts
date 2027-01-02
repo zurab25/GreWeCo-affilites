@@ -1,5 +1,5 @@
 /**
- * Standalone referral code for Arena `ref=` and manual signup on the main platform.
+ * Standalone referral code for Arena `aff=` and manual signup on the main platform.
  * Prefer Firestore `referralId`; fall back to Auth UID when missing.
  */
 export function resolveAffiliateReferralCode(

@@ -31,8 +31,10 @@ export const BRAND_COLORS = {
   abyssBlue: "#030617",
   midnightNavy: "#101628",
   arcticWhite: "#F2F5F8",
-  /** App shell canvas (Arena glass UI) */
+  /** App shell canvas */
   arenaNoir: "#050508",
+  /** Partner portal accent */
+  neonGreen: "#3DFF8F",
 } as const;
 
 export function buildReferralLandingUrl(refId: string): string {

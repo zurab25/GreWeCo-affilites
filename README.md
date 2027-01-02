@@ -16,23 +16,21 @@ Production-oriented affiliate workspace for **affiliates.grew.eco** (aligned wit
    npm install
    ```
 
-2. Copy environment variables (Windows: copy `.env.local.example` to `.env.local`):
+2. Copy environment variables (Windows: copy `env.local.example` to `.env.local`):
 
    ```bash
-   cp .env.local.example .env.local
+   cp env.local.example .env.local
    ```
 
    Paste your Firebase web app config (Console → Project settings → Your apps).
 
-3. Enable **Email/Password** authentication in Firebase, and create a **Firestore** database.
-
-4. Deploy Firestore security rules (see below).
-
-5. Run the dev server:
+3. Run the dev server:
 
    ```bash
    npm run dev
    ```
+
+To work without touching the shared Firebase project, set the emulator variables from `env.local.example`, then use `npm run emulators` and `npm run seed:emulator` before `npm run dev`. `npm run test:e2e` runs against the same emulators.
 
 Open [http://localhost:3000](http://localhost:3000).
 
@@ -49,7 +47,9 @@ Suggested fields:
 - `usedBy` (string) — UID after registration (written by the app).
 - `usedAt` (timestamp) — optional.
 
-**Registration reads this collection before the user is authenticated.** For a pure client-side flow you must allow read access to invites (at minimum for queries used during signup). Tighten this in production using a Callable Cloud Function for atomic signup.
+Registration creates a Firebase Auth user, sends a verification email, then calls `POST /api/partner-registration` only after the address is verified. The route rejects unverified tokens (`EMAIL_NOT_VERIFIED`) and claims the invite in an Admin SDK transaction. Existing `users/{uid}` values such as `role` and `referralId` are preserved. A valid invite alone is not enough.
+
+The address can be verified in another tab or on another device: a signed-in account without a profile is sent to `/register` to finish. For the email link to return there, the site domain must be listed under Firebase Authentication → Settings → Authorized domains.
 
 ### `users`
 
@@ -57,8 +57,8 @@ Document ID = Firebase Auth UID.
 
 - `role`: `"affiliate"` for dashboard access.
 - `displayName`, `email`, `referralId`, `createdAt`.
-- `earnings.directBonus` (number) — monthly direct sales volume for leaderboard sorting.
-- `stats.clicks`, `stats.conversions`, `stats.earningsUsd` — optional aggregates for the overview.
+- `earnings.directBonus` (number) — accumulated direct sales volume for leaderboard sorting; nothing resets it monthly.
+- `stats.clicks`, `stats.conversions`, `stats.earningsUsd` — denormalized counters written by `/api/link-event`. Overview and Links do **not** read these; they aggregate `clicks_analytics` and `commissions` so both views stay consistent.
 
 Legacy `affiliates/{uid}` documents are copied once into `users/{uid}` on first login if present.
 
@@ -71,43 +71,15 @@ Supported shapes:
 - **Aggregate:** `clicks` / `conversions` numbers plus `platform` or `source` (`instagram` | `facebook` | `x` | `youtube`).
 - **Events:** `eventType` or `type` = `click` | `conversion` (and optional synonyms), with `platform` / `source`.
 
-## Security rules (example)
+## Security rules
 
-Adjust for your environment. Invites need special care because validation runs before Auth.
-
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-
-    match /invites/{inviteDoc} {
-      allow read: if true;
-      allow update: if request.auth != null
-        && resource.data.used != true
-        && request.resource.data.used == true
-        && request.resource.data.usedBy == request.auth.uid;
-      allow create, delete: if false;
-    }
-
-    match /users/{uid} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == uid;
-    }
-
-    match /clicks_analytics/{id} {
-      allow read: if request.auth != null
-        && resource.data.affiliateId == request.auth.uid;
-      allow write: if false;
-    }
-  }
-}
-```
-
-Writes to `clicks_analytics` should come from **Cloud Functions** or a trusted backend so affiliates cannot fake metrics.
+The Firebase project is shared with Arena, and **Arena owns the Firestore rules and indexes. Never deploy them from this repo.** The additions this app needs are listed in `arena-rules-additions.md`. `firestore.rules.emulator` is for the local emulator only.
 
 ## API routes
 
-- `GET /api/health` — JSON health payload for probes.
+- `POST /api/invite-check` — validates an invite without claiming it (signup pre-flight, 10 checks per minute per IP and instance).
+- `POST /api/partner-registration` — claims an invite and creates the partner profile (requires `email_verified`).
+- `POST /api/link-event` — `code_check`, `click`, `conversion` and `conversion_reversal` events from Arena. See `DEPLOYMENT.md`.
 
 ## Cloud Functions
 
@@ -124,7 +96,7 @@ Expose `NEXT_PUBLIC_*` vars in your host’s project settings.
 
 ## Design (Arena-aligned)
 
-This app mirrors **arena.grew.eco** Cyber-Noir: canvas `#050508`, glass panels (`glass-panel` / `glass-card` in `app/globals.css`), cyan (`#22d3ee`) and violet (`#a855f7`) glow utilities (`neon-border-cyan`, `neon-border-violet`). Typography: **Outfit** as `font-sans`, **JetBrains Mono** for numeric data. Extended tokens also live in `tailwind.config.ts` alongside `@theme` in `globals.css`.
+This app mirrors **arena.grew.eco** Cyber-Noir: canvas `#050508`, glass panels (`glass-panel` / `glass-card` in `app/globals.css`), neon green (`#3DFF8F`) accents (`neon-border`). Typography: **Outfit** as `font-sans`, **JetBrains Mono** for numeric data. Extended tokens also live in `tailwind.config.ts` alongside `@theme` in `globals.css`.
 
 ## Domain
 

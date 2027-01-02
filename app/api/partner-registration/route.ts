@@ -1,7 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 
+import {
+  EMAIL_NOT_VERIFIED_CODE,
+  EMAIL_NOT_VERIFIED_MESSAGE,
+  isIdTokenEmailVerified,
+} from "@/lib/email-verification";
 import { getAdminAuth, getAdminFirestore } from "@/lib/firebase-admin";
+import { buildPartnerUserUpdates } from "@/lib/partner-user";
 import { generateReferralId } from "@/lib/utils";
 
 export const runtime = "nodejs";
@@ -35,12 +41,15 @@ export async function POST(request: NextRequest) {
 
   if (!isValidPayload(body)) {
     return NextResponse.json(
-      { error: "Missing required fields: email, displayName, inviteCode, idToken" },
+      {
+        error:
+          "Missing required fields: email, displayName, inviteCode, idToken",
+      },
       { status: 400 }
     );
   }
 
-  const { email, displayName, inviteCode, idToken } = body;
+  const { displayName, inviteCode, idToken } = body;
   const trimmedCode = inviteCode.trim();
 
   if (!trimmedCode) {
@@ -54,17 +63,24 @@ export async function POST(request: NextRequest) {
   const db = getAdminFirestore();
 
   let uid: string;
+  let email: string;
   try {
     const decoded = await auth.verifyIdToken(idToken);
 
-    if (decoded.email_verified !== true) {
+    // Invite alone is not enough — Firebase must have verified the email.
+    if (!isIdTokenEmailVerified(decoded)) {
       return NextResponse.json(
-        { error: "Email not verified. Please verify your email first.", code: "EMAIL_NOT_VERIFIED" },
+        {
+          error: EMAIL_NOT_VERIFIED_MESSAGE,
+          code: EMAIL_NOT_VERIFIED_CODE,
+        },
         { status: 401 }
       );
     }
 
     uid = decoded.uid;
+    // The token is authoritative; the body email is caller-controlled.
+    email = decoded.email ?? "";
   } catch (e) {
     console.error("Token verification failed:", e);
     return NextResponse.json(
@@ -103,6 +119,7 @@ export async function POST(request: NextRequest) {
     const result = await db.runTransaction(async (transaction) => {
       const existingUser = await transaction.get(userRef);
       const existingInvite = await transaction.get(inviteDoc.ref);
+      const existingProfile = await transaction.get(affiliateProfilesRef);
 
       if (!existingInvite.exists) {
         throw new Error("INVITE_NOT_FOUND");
@@ -113,26 +130,25 @@ export async function POST(request: NextRequest) {
         throw new Error("INVITE_ALREADY_USED");
       }
 
-      const existingData = existingUser.exists ? (existingUser.data() ?? {}) : {};
-      const existingRole =
-        typeof existingData.role === "string" && existingData.role.length > 0
-          ? existingData.role
-          : null;
-      const existingReferralId =
-        typeof existingData.referralId === "string" &&
-        existingData.referralId.length > 0
-          ? existingData.referralId
-          : null;
+      const existingData = existingUser.exists
+        ? (existingUser.data() ?? {})
+        : null;
 
-      // Never overwrite an existing role or regenerate an existing referralId.
-      const referralId = existingReferralId ?? generateReferralId();
-      const userRole = existingRole ?? "affiliate";
+      const merge = buildPartnerUserUpdates({
+        existing: existingData,
+        displayName,
+        email,
+        generateReferralId,
+        affiliateProfileId: uid,
+      });
 
+      // affiliateProfiles is always the affiliate-specific record.
+      // users/{uid}.role is preserved when already set (e.g. Arena company).
       const affiliateProfileData = {
         role: "affiliate",
         displayName,
         email,
-        referralId,
+        referralId: merge.referralId,
         createdAt: FieldValue.serverTimestamp(),
         earnings: {
           directBonus: 0,
@@ -148,24 +164,17 @@ export async function POST(request: NextRequest) {
         },
       };
 
-      transaction.set(affiliateProfilesRef, affiliateProfileData);
+      if (!existingProfile.exists) {
+        transaction.set(affiliateProfilesRef, affiliateProfileData);
+      }
 
-      if (existingUser.exists) {
-        const userUpdates: Record<string, unknown> = {
-          affiliateProfileId: uid,
-        };
-        if (!existingRole) {
-          userUpdates.role = "affiliate";
-        }
-        if (!existingReferralId) {
-          userUpdates.referralId = referralId;
-        }
-        transaction.update(userRef, userUpdates);
-      } else {
+      if (merge.isCreate) {
         transaction.set(userRef, {
-          ...affiliateProfileData,
-          role: userRole,
+          ...merge.createPayload,
+          createdAt: FieldValue.serverTimestamp(),
         });
+      } else {
+        transaction.update(userRef, merge.userUpdates);
       }
 
       transaction.update(inviteDoc.ref, {
@@ -174,13 +183,21 @@ export async function POST(request: NextRequest) {
         usedAt: FieldValue.serverTimestamp(),
       });
 
-      return { referralId };
+      return { referralId: merge.referralId, role: merge.role };
     });
+
+    // Partner dashboard requires users.role === "affiliate".
+    // If an existing Arena role was preserved, surface that clearly.
+    const dashboardReady = result.role === "affiliate";
 
     return NextResponse.json({
       success: true,
       referralId: result.referralId,
-      message: "Partner registration complete",
+      role: result.role,
+      dashboardReady,
+      message: dashboardReady
+        ? "Partner registration complete"
+        : "Affiliate profile created. Existing account role was preserved — ask an admin to set role to affiliate for dashboard access.",
     });
   } catch (e) {
     const errMsg = e instanceof Error ? e.message : String(e);

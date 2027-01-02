@@ -24,6 +24,7 @@ export type Commission = {
   createdAt: Date | null;
   paidAt: Date | null;
   note?: string;
+  reversed?: boolean;
 };
 
 export const COMMISSION_RATES = {
@@ -33,9 +34,10 @@ export const COMMISSION_RATES = {
 } as const;
 
 export const COMMISSION_TYPE_LABELS: Record<CommissionType, string> = {
-  first_sale: "First Unit Sale (10%)",
-  carbon: "Carbon Credit Proceeds (10%)",
-  timber: "Timber Proceeds (5%)",
+  first_sale: "First sale (10%)",
+  // Legacy ledger types — keep labels product-neutral (no performance claims)
+  carbon: "Other proceeds",
+  timber: "Other proceeds",
 };
 
 export const COMMISSION_STATUS_LABELS: Record<CommissionStatus, string> = {
@@ -83,6 +85,7 @@ export async function fetchAffiliateCommissions(
       createdAt: parseTimestamp(d.createdAt),
       paidAt: parseTimestamp(d.paidAt),
       note: d.note ? String(d.note) : undefined,
+      reversed: d.reverseReason === "conversion_reversal",
     };
   });
 }

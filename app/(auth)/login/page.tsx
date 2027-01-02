@@ -11,6 +11,17 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/AuthContext";
 import { AFFILIATES_APP_HOST } from "@/lib/branding";
 
+function friendlyAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes("invalid-credential") || msg.includes("wrong-password") || msg.includes("user-not-found")) {
+    return "Email or password is incorrect.";
+  }
+  if (msg.includes("too-many-requests")) {
+    return "Too many attempts. Please wait a moment and try again.";
+  }
+  return msg || "Sign-in failed.";
+}
+
 export default function LoginPage() {
   const { user, loading, configured, signIn } = useAuth();
   const router = useRouter();
@@ -33,7 +44,7 @@ export default function LoginPage() {
       await signIn(email, password);
       router.replace("/dashboard");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed.");
+      setError(friendlyAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -42,7 +53,7 @@ export default function LoginPage() {
   if (loading) {
     return (
       <div className="flex flex-col items-center gap-3 text-zinc-500">
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-cyan-500/30 border-t-cyan-400" />
+        <div className="h-10 w-10 animate-spin rounded-full border-2 border-[rgba(61,255,143,0.3)] border-t-[#3DFF8F]" />
         <p className="text-sm">Checking session…</p>
       </div>
     );
@@ -50,13 +61,13 @@ export default function LoginPage() {
 
   if (!configured) {
     return (
-      <Card className="w-full max-w-md border-cyan-500/20">
+      <Card className="w-full max-w-md border-[#3DFF8F]/20">
         <CardHeader>
           <CardTitle>Configure Firebase</CardTitle>
           <CardDescription>
-            Copy <code className="text-cyan-300/90">.env.local.example</code> to{" "}
-            <code className="text-cyan-300/90">.env.local</code> and add your project keys from the
-            Firebase console. Restart <code className="text-cyan-300/90">npm run dev</code> after
+            Copy <code className="text-[#3DFF8F]/90">env.local.example</code> to{" "}
+            <code className="text-[#3DFF8F]/90">.env.local</code> and add your project keys from the
+            Firebase console. Restart <code className="text-[#3DFF8F]/90">npm run dev</code> after
             saving.
           </CardDescription>
         </CardHeader>
@@ -65,12 +76,12 @@ export default function LoginPage() {
   }
 
   return (
-    <Card className="w-full max-w-md border-cyan-500/15 shadow-[0_0_60px_-20px_rgba(34,211,238,0.35)]">
+    <Card className="w-full max-w-md border-[#3DFF8F]/15 shadow-[0_0_60px_-20px_rgba(61,255,143,0.35)]">
       <CardHeader className="items-center text-center">
-        <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-500/35 bg-cyan-500/10 text-cyan-300">
+        <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl border border-[#3DFF8F]/35 bg-[#3DFF8F]/10 text-[#3DFF8F]">
           <Hexagon className="h-6 w-6" aria-hidden />
         </div>
-        <CardTitle className="text-xl">GreWeCo Affiliates</CardTitle>
+        <h1 className="text-xl font-semibold tracking-tight text-white">GreWeCo Affiliates</h1>
         <CardDescription>
           Sign in to manage links, analytics, and payouts for{" "}
           <span className="font-mono text-zinc-400">{AFFILIATES_APP_HOST}</span>
@@ -83,6 +94,7 @@ export default function LoginPage() {
             type="email"
             autoComplete="email"
             label="Email"
+            placeholder="you@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -92,6 +104,7 @@ export default function LoginPage() {
             type="password"
             autoComplete="current-password"
             label="Password"
+            placeholder="Your password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -109,7 +122,7 @@ export default function LoginPage() {
           New partner?{" "}
           <Link
             href="/register"
-            className="font-medium text-cyan-400/90 underline-offset-4 hover:text-cyan-300 hover:underline"
+            className="font-medium text-[#3DFF8F] underline-offset-4 hover:text-[#5dffA3] hover:underline"
           >
             Create an affiliate account
           </Link>

@@ -19,14 +19,12 @@ export default {
           noir: "#050508",
           ink: "#06060c",
           panel: "#080910",
-          cyan: "#22d3ee",
-          violet: "#a855f7",
+          neon: "#3DFF8F",
         },
       },
       boxShadow: {
-        "glow-cyan": "0 0 28px rgba(34, 211, 238, 0.22), inset 0 1px 0 rgba(255,255,255,0.06)",
-        "glow-violet":
-          "0 0 32px rgba(168, 85, 247, 0.18), inset 0 1px 0 rgba(255,255,255,0.05)",
+        "glow-neon":
+          "0 0 28px rgba(61, 255, 143, 0.22), inset 0 1px 0 rgba(255,255,255,0.06)",
       },
       backdropBlur: {
         arena: "20px",

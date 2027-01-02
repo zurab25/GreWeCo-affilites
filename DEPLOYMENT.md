@@ -145,8 +145,7 @@ The Arena team must add them to their `firestore.rules` and `firestore.indexes.j
 ## Commission Terms Implemented
 
 - **First-sale commission:** 10% of unit sale price, computed immediately on attributed order
-- **Carbon-credit proceeds:** 10% of GreWeCo's share (future, recorded but not computed)
-- **Timber proceeds:** 5% of GreWeCo's share (future, after 8 years)
+- Legacy ledger types (`carbon` / `timber`) may exist in older docs; UI labels them neutrally as "Other proceeds" with no performance claims.
 
 All payouts are manual and shown as "pending" until settled.
 
@@ -266,6 +265,19 @@ Example: `"conversion|ABC123|order-1|user-1|1730700000"`
 **Authentication (conversions only):**
 - Option 1: HMAC signature in `X-Grew-Signature` header with `X-Grew-Timestamp`
 - Option 2: Firebase ID token in `Authorization: Bearer <token>` header (requires `email_verified: true`)
+
+#### Conversion reversal (Arena #11 refund clawback)
+
+Same body and HMAC format as a conversion, with `eventType: "conversion_reversal"`.
+Only the HMAC signature is accepted. Amounts come from `commissions/commission-{orderId}`.
+
+- Unpaid commission: set to `cancelled` and removed from pending earnings
+- Paid commission: stays `paid`, gets `needsAdminReview: true`, and
+  `ops/commission_clawback_{orderId}` is written. No negative payout is created
+- `earnings.directBonus` is reduced by the order amount (never below 0)
+- `clicks_analytics/conversion-reversal-{orderId}` excludes the conversion on Overview and Links
+- Repeats return `200` with `duplicate: true`
+- Unknown partner, missing commission or a partner mismatch returns `200` with `ignored: true`
 
 **Security Features:**
 - CORS restricted to `arena.grew.eco` and `affiliates.grew.eco`

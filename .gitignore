@@ -38,6 +38,10 @@ yarn-error.log*
 
 # firebase
 .firebase/
+*-debug.log
+firestore-debug.log
+ui-debug.log
+firebase-debug.log
 
 # typescript
 *.tsbuildinfo

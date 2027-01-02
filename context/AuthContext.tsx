@@ -12,25 +12,29 @@ import {
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type User,
 } from "firebase/auth";
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
-  limit,
-  query,
   serverTimestamp,
   setDoc,
-  where,
-  writeBatch,
   type DocumentData,
 } from "firebase/firestore";
 
+import { EMAIL_NOT_VERIFIED_CODE } from "@/lib/email-verification";
 import { getFirebaseClients, isFirebaseConfigured } from "@/lib/firebase";
+import { isAffiliateRole } from "@/lib/partner-user";
+import {
+  clearPendingPartnerRegistration,
+  writePendingPartnerRegistration,
+  type PendingPartnerRegistration,
+} from "@/lib/pending-registration";
 import { generateReferralId } from "@/lib/utils";
 
 const AFFILIATES_API_BASE =
@@ -62,6 +66,7 @@ type AuthContextValue = {
   profile: UserProfile | null;
   loading: boolean;
   configured: boolean;
+  isAffiliate: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (
     email: string,
@@ -69,6 +74,10 @@ type AuthContextValue = {
     displayName: string,
     inviteCode: string
   ) => Promise<void>;
+  completePartnerRegistration: (
+    pending: PendingPartnerRegistration
+  ) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 };
@@ -96,7 +105,11 @@ function mapUserProfile(
   };
 }
 
-async function loadOrBootstrapUserProfile(
+/**
+ * Load users/{uid}. Migrate legacy affiliates/{uid} once.
+ * Never create a brand-new affiliate profile on login (invite-only).
+ */
+async function loadUserProfile(
   uid: string,
   email: string | null,
   displayName: string | null
@@ -113,9 +126,15 @@ async function loadOrBootstrapUserProfile(
     const legacy = await getDoc(legacyRef);
     if (legacy.exists()) {
       const d = legacy.data() as DocumentData;
+      const existingRole =
+        typeof d.role === "string" && d.role.length > 0 ? d.role : "affiliate";
+      const existingReferralId =
+        typeof d.referralId === "string" && d.referralId.length > 0
+          ? d.referralId
+          : generateReferralId();
       await setDoc(userRef, {
-        role: "affiliate",
-        referralId: String(d.referralId ?? generateReferralId()),
+        role: existingRole,
+        referralId: existingReferralId,
         displayName: (d.displayName as string | null) ?? displayName,
         email: email ?? d.email,
         createdAt: d.createdAt ?? serverTimestamp(),
@@ -125,6 +144,7 @@ async function loadOrBootstrapUserProfile(
           pendingCarbon: 0,
           pendingTimber: 0,
           paidOut: 0,
+          ...(typeof d.earnings === "object" && d.earnings ? d.earnings : {}),
         },
         stats:
           d.stats ?? { clicks: 0, conversions: 0, earningsUsd: 0 },
@@ -133,31 +153,76 @@ async function loadOrBootstrapUserProfile(
     }
   }
 
-  if (!snap.exists()) {
-    const referralId = generateReferralId();
-    await setDoc(userRef, {
-      role: "affiliate",
-      referralId,
-      displayName,
-      email,
-      createdAt: serverTimestamp(),
-      earnings: {
-        directBonus: 0,
-        pendingFirstSale: 0,
-        pendingCarbon: 0,
-        pendingTimber: 0,
-        paidOut: 0,
-      },
-      stats: { clicks: 0, conversions: 0, earningsUsd: 0 },
-    });
-    snap = await getDoc(userRef);
-  }
-
   if (!snap.exists()) return null;
   return mapUserProfile(snap.data(), displayName);
 }
 
+class InviteError extends Error {}
+
 const INVITE_ERR = "Invalid or expired invite code";
+
+async function activatePartnerAccount(args: {
+  uid: string;
+  email: string | null;
+  displayName: string;
+  inviteCode: string;
+  idToken: string;
+}): Promise<{ referralId?: string }> {
+  const response = await fetch(
+    `${AFFILIATES_API_BASE}/api/partner-registration`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uid: args.uid,
+        email: args.email,
+        displayName: args.displayName,
+        inviteCode: args.inviteCode,
+        idToken: args.idToken,
+      }),
+    }
+  );
+
+  if (response.ok) {
+    return (await response.json().catch(() => ({}))) as {
+      referralId?: string;
+    };
+  }
+
+  const errorData = await response.json().catch(() => ({}));
+  const errorCode = (errorData as { code?: string }).code;
+  const errorMessage = (errorData as { error?: string }).error;
+
+  if (errorCode === "INVALID_INVITE" || errorCode === "INVITE_USED") {
+    throw new InviteError(errorMessage || INVITE_ERR);
+  }
+
+  if (errorCode === EMAIL_NOT_VERIFIED_CODE) {
+    throw new Error(
+      errorMessage ||
+        "Verify your email before your partner account can be activated."
+    );
+  }
+
+  throw new Error(
+    errorMessage || "Registration failed. Please check your invite code."
+  );
+}
+
+async function sendVerification(user: User): Promise<void> {
+  try {
+    await sendEmailVerification(user, {
+      url: `${window.location.origin}/register`,
+    });
+  } catch (e) {
+    // Without an authorized domain Firebase rejects the return link. The email
+    // itself still works, so send it without one.
+    if ((e as { code?: string }).code !== "auth/unauthorized-continue-uri") {
+      throw e;
+    }
+    await sendEmailVerification(user);
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -181,8 +246,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
         return;
       }
+      // Hold the gate until the profile resolves, or affiliates briefly see
+      // the "access required" notice after signing in.
+      setLoading(true);
       try {
-        const p = await loadOrBootstrapUserProfile(
+        const p = await loadUserProfile(
           nextUser.uid,
           nextUser.email,
           nextUser.displayName
@@ -203,9 +271,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!user || !clients) return;
     const snap = await getDoc(doc(clients.db, "users", user.uid));
     if (snap.exists()) {
-      setProfile(
-        mapUserProfile(snap.data(), user.displayName)
-      );
+      setProfile(mapUserProfile(snap.data(), user.displayName));
+    } else {
+      setProfile(null);
     }
   }, [user]);
 
@@ -221,13 +289,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password: string,
       displayName: string,
       inviteCode: string
-    ) => {
+    ): Promise<void> => {
       const clients = getFirebaseClients();
       if (!clients) throw new Error("Firebase is not configured.");
 
       const trimmed = inviteCode.trim();
       if (!trimmed) {
         throw new Error("Invite code is required.");
+      }
+
+      // Fail fast on bad/used invites before creating an Auth user.
+      const inviteCheck = await fetch(`${AFFILIATES_API_BASE}/api/invite-check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteCode: trimmed }),
+      });
+      if (!inviteCheck.ok) {
+        const errorData = await inviteCheck.json().catch(() => ({}));
+        throw new Error(
+          (errorData as { error?: string }).error || INVITE_ERR
+        );
       }
 
       let cred;
@@ -240,7 +321,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (e instanceof Error) {
           if (e.message.includes("email-already-in-use")) {
-            throw new Error("This email is already registered. Try signing in instead.");
+            throw new Error(
+              "This email is already registered. Try signing in instead."
+            );
           }
           if (e.message.includes("weak-password")) {
             throw new Error("Password is too weak. Use at least 6 characters.");
@@ -252,105 +335,83 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw e instanceof Error ? e : new Error("Registration failed.");
       }
 
-      const uid = cred.user.uid;
-
-      try {
-        const idToken = await cred.user.getIdToken();
-        const response = await fetch(`${AFFILIATES_API_BASE}/api/partner-registration`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            uid,
-            email: cred.user.email,
-            displayName,
-            inviteCode: trimmed,
-            idToken,
-          }),
-        });
-
-        if (response.ok) {
-          return;
-        }
-
-        const errorData = await response.json().catch(() => ({}));
-        const errorCode = (errorData as { code?: string }).code;
-        const errorMessage = (errorData as { error?: string }).error;
-
-        if (errorCode === "INVALID_INVITE" || errorCode === "INVITE_USED") {
-          throw new Error(errorMessage || INVITE_ERR);
-        }
-
-        if (response.status === 403) {
-          console.warn("Server registration returned 403, falling back to client-side");
-        } else if (response.status >= 400 && response.status < 500) {
-          throw new Error(errorMessage || "Registration failed. Please check your invite code.");
-        } else {
-          console.warn("Server registration failed, falling back to client-side:", errorMessage);
-        }
-      } catch (e) {
-        if (e instanceof Error && (
-          e.message.includes("invite") ||
-          e.message.includes("Invite") ||
-          e.message.includes("Registration failed")
-        )) {
-          throw e;
-        }
-        console.warn("Server registration unavailable, using client-side fallback:", e);
-      }
-
-      const inviteSnap = await getDocs(
-        query(
-          collection(clients.db, "invites"),
-          where("id", "==", trimmed),
-          limit(1)
-        )
-      );
-
-      if (inviteSnap.empty) {
-        throw new Error(INVITE_ERR);
-      }
-
-      const inviteDoc = inviteSnap.docs[0];
-      const inv = inviteDoc.data() as { used?: boolean };
-      if (inv.used === true) {
-        throw new Error(INVITE_ERR);
-      }
-
-      const referralId = generateReferralId();
-
-      const batch = writeBatch(clients.db);
-      batch.set(doc(clients.db, "users", uid), {
-        role: "affiliate",
-        displayName,
-        email: cred.user.email,
-        referralId,
-        createdAt: serverTimestamp(),
-        earnings: {
-          directBonus: 0,
-          pendingFirstSale: 0,
-          pendingCarbon: 0,
-          pendingTimber: 0,
-          paidOut: 0,
-        },
-        stats: { clicks: 0, conversions: 0, earningsUsd: 0 },
+      const name = displayName.trim();
+      writePendingPartnerRegistration({
+        inviteCode: trimmed,
+        displayName: name,
+        email: cred.user.email ?? email,
       });
-      batch.update(inviteDoc.ref, {
-        used: true,
-        usedBy: uid,
-        usedAt: serverTimestamp(),
-      });
+      // Keeps the name available if the partner finishes on another device.
+      await updateProfile(cred.user, { displayName: name }).catch(() => {});
 
-      try {
-        await batch.commit();
-      } catch (e) {
-        console.error("Client-side registration failed:", e);
-        throw new Error(
-          "Account created but profile setup failed. Please contact support with your email."
-        );
-      }
+      // The invite is claimed later, in completePartnerRegistration. If sending
+      // fails, the account stays so the partner can resend.
+      await sendVerification(cred.user);
     },
     []
   );
+
+  const completePartnerRegistration = useCallback(
+    async (pending: PendingPartnerRegistration) => {
+      const clients = getFirebaseClients();
+      if (!clients) throw new Error("Firebase is not configured.");
+      const current = clients.auth.currentUser;
+      if (!current) {
+        throw new Error("Sign in again to finish partner registration.");
+      }
+
+      await reload(current);
+      if (!current.emailVerified) {
+        throw new Error(
+          "Email is still unverified. Open the link we sent, then try again."
+        );
+      }
+
+      const idToken = await current.getIdToken(true);
+      let failure: unknown = null;
+      try {
+        await activatePartnerAccount({
+          uid: current.uid,
+          email: current.email,
+          displayName: pending.displayName,
+          inviteCode: pending.inviteCode,
+          idToken,
+        });
+      } catch (e) {
+        failure = e;
+      }
+
+      // Read the profile even after a failure: an earlier attempt may have been
+      // saved with its response lost, and a retry then reports a used invite.
+      const snap = await getDoc(doc(clients.db, "users", current.uid)).catch(
+        () => null
+      );
+      const saved = snap?.exists()
+        ? mapUserProfile(snap.data(), pending.displayName)
+        : null;
+      if (failure && !isAffiliateRole(saved?.role)) {
+        // Drop the stored code so the page asks for another one.
+        if (failure instanceof InviteError) clearPendingPartnerRegistration();
+        throw failure;
+      }
+      clearPendingPartnerRegistration();
+      if (saved) setProfile(saved);
+    },
+    []
+  );
+
+  const resendVerificationEmail = useCallback(async () => {
+    const clients = getFirebaseClients();
+    if (!clients) throw new Error("Firebase is not configured.");
+    const current = clients.auth.currentUser;
+    if (!current) {
+      throw new Error("Sign in again to resend the verification email.");
+    }
+    if (current.emailVerified) {
+      return;
+    }
+    await sendVerification(current);
+  }, []);
 
   const logout = useCallback(async () => {
     const clients = getFirebaseClients();
@@ -359,26 +420,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null);
   }, []);
 
+  const isAffiliate = isAffiliateRole(profile?.role);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       profile,
       loading,
       configured,
+      isAffiliate,
       signIn,
       signUp,
+      completePartnerRegistration,
+      resendVerificationEmail,
       logout,
       refreshProfile,
     }),
     [
+      completePartnerRegistration,
       configured,
+      isAffiliate,
       loading,
       logout,
       profile,
+      refreshProfile,
+      resendVerificationEmail,
       signIn,
       signUp,
       user,
-      refreshProfile,
     ]
   );
 

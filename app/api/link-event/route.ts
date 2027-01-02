@@ -2,13 +2,20 @@ import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { createHmac, timingSafeEqual } from "crypto";
 
+import {
+  clawbackOpsDocId,
+  CONVERSION_REVERSAL_REASON,
+  decideConversionReversal,
+  subtractFloored,
+} from "@/lib/conversion-reversal";
 import { getAdminAuth, getAdminFirestore } from "@/lib/firebase-admin";
 import { ARENA_PLATFORM_KEYS } from "@/lib/platforms";
+import { checkRateLimit, getTrustedClientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type EventType = "click" | "conversion" | "code_check";
+type EventType = "click" | "conversion" | "conversion_reversal" | "code_check";
 
 type LinkEventPayload = {
   eventType: EventType;
@@ -21,7 +28,8 @@ type LinkEventPayload = {
 };
 
 function isValidEventType(t: unknown): t is EventType {
-  return t === "click" || t === "conversion" || t === "code_check";
+  return t === "click" || t === "conversion" ||
+    t === "conversion_reversal" || t === "code_check";
 }
 
 function normalizePlatform(raw: unknown): string | null {
@@ -46,11 +54,16 @@ function isValidPayload(body: unknown): body is LinkEventPayload {
 
 const FIRST_SALE_COMMISSION_RATE = 0.1;
 
-const HMAC_SECRET = process.env.LINK_EVENT_HMAC_SECRET;
+function getHmacSecret(): string | undefined {
+  return process.env.LINK_EVENT_HMAC_SECRET;
+}
 
 const ALLOWED_ORIGINS = [
   "https://arena.grew.eco",
   "https://affiliates.grew.eco",
+  ...(process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:3000", "http://127.0.0.1:3000"]),
 ];
 
 const CLICK_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -71,35 +84,6 @@ const codeCheckRateLimitMap = new Map<
   string,
   { count: number; windowStart: number }
 >();
-
-/**
- * Trusted client IP for Cloud Run / Firebase Hosting.
- * Prefer platform-set headers; never trust the leftmost X-Forwarded-For hop
- * (spoofable). Cloud Run appends the connecting IP as the rightmost value.
- */
-export function getTrustedClientIp(request: NextRequest): string {
-  const fastlyClientIp = request.headers.get("fastly-client-ip");
-  if (fastlyClientIp) return fastlyClientIp.trim();
-
-  const cfConnectingIp = request.headers.get("cf-connecting-ip");
-  if (cfConnectingIp) return cfConnectingIp.trim();
-
-  const xClientIp = request.headers.get("x-client-ip");
-  if (xClientIp) return xClientIp.trim();
-
-  const xForwardedFor = request.headers.get("x-forwarded-for");
-  if (xForwardedFor) {
-    const parts = xForwardedFor
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    if (parts.length > 0) {
-      return parts[parts.length - 1];
-    }
-  }
-
-  return request.headers.get("x-real-ip")?.trim() || "unknown";
-}
 
 export function verifyHmacSignature(
   payload: LinkEventPayload,
@@ -133,28 +117,6 @@ export function isTimestampValidSeconds(timestampSeconds: number | undefined): b
   const nowSeconds = Math.floor(Date.now() / 1000);
   const fiveMinutesSeconds = 5 * 60;
   return Math.abs(nowSeconds - timestampSeconds) < fiveMinutesSeconds;
-}
-
-function checkRateLimit(
-  map: Map<string, { count: number; windowStart: number }>,
-  key: string,
-  windowMs: number,
-  max: number
-): boolean {
-  const now = Date.now();
-  const entry = map.get(key);
-
-  if (!entry || now - entry.windowStart > windowMs) {
-    map.set(key, { count: 1, windowStart: now });
-    return true;
-  }
-
-  if (entry.count >= max) {
-    return false;
-  }
-
-  entry.count++;
-  return true;
 }
 
 function checkClickRateLimit(key: string): boolean {
@@ -219,6 +181,41 @@ export async function POST(request: NextRequest) {
   const { eventType, affiliateId, source, platform, buyerId, orderId, timestamp } =
     body;
 
+  // Reversals accept only the HMAC signature Arena's outbox sends. Checked
+  // before the partner lookup so an unsigned request learns nothing.
+  if (eventType === "conversion_reversal") {
+    if (typeof orderId !== "string" || !orderId.trim() || orderId.includes("/")) {
+      return NextResponse.json(
+        { error: "orderId is required for conversion_reversal", code: "INVALID_PAYLOAD" },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+    const secret = getHmacSecret();
+    if (!secret) {
+      // Transient on purpose: Arena drops a reversal for good on a 401.
+      return NextResponse.json(
+        { error: "Signing secret is not configured", code: "NOT_CONFIGURED" },
+        { status: 503, headers: corsHeaders }
+      );
+    }
+    const tsValue = xGrewTimestamp ? Number(xGrewTimestamp) : timestamp;
+    if (!xGrewSignature) {
+      return NextResponse.json(
+        { error: "Reversals require an HMAC signature", code: "AUTH_REQUIRED" },
+        { status: 401, headers: corsHeaders }
+      );
+    }
+    if (
+      !isTimestampValidSeconds(tsValue) ||
+      !verifyHmacSignature({ ...body, timestamp: tsValue }, xGrewSignature, secret)
+    ) {
+      return NextResponse.json(
+        { error: "Invalid or expired signature", code: "INVALID_SIGNATURE" },
+        { status: 401, headers: corsHeaders }
+      );
+    }
+  }
+
   const db = getAdminFirestore();
 
   const userQuery = await db
@@ -267,6 +264,137 @@ export async function POST(request: NextRequest) {
       { success: valid, valid, affiliateId },
       { headers: corsHeaders }
     );
+  }
+
+  if (eventType === "conversion_reversal") {
+    const safeOrderId = orderId!;
+    const commissionDocId = `commission-${safeOrderId}`;
+    const ignore = (reason: string) => {
+      console.warn("conversion_reversal ignored", {
+        reason,
+        affiliateId,
+        orderId: safeOrderId,
+      });
+      return NextResponse.json(
+        {
+          success: true,
+          ignored: true,
+          reason,
+          eventType,
+          eventId: `ignored-${safeOrderId}`,
+          orderId: safeOrderId,
+        },
+        { headers: corsHeaders }
+      );
+    };
+
+    if (!affiliateUid) return ignore("UNKNOWN_PARTNER");
+
+    const commissionRef = db.collection("commissions").doc(commissionDocId);
+    const userRef = db.collection("users").doc(affiliateUid);
+    const analyticsRef = db
+      .collection("clicks_analytics")
+      .doc(`conversion-reversal-${safeOrderId}`);
+    const opsRef = db.collection("ops").doc(clawbackOpsDocId(safeOrderId));
+    const now = FieldValue.serverTimestamp();
+
+    try {
+      const result = await db.runTransaction(async (transaction) => {
+        const commissionSnap = await transaction.get(commissionRef);
+        const userSnap = await transaction.get(userRef);
+        const c = commissionSnap.data();
+        const decision = decideConversionReversal(
+          commissionDocId,
+          affiliateUid,
+          c
+            ? {
+                affiliateId: String(c.affiliateId ?? ""),
+                status: String(c.status ?? "pending"),
+                orderAmountUsd: Number(c.orderAmountUsd ?? 0),
+                commissionAmountUsd: Number(c.commissionAmountUsd ?? 0),
+                reverseReason: c.reverseReason ?? null,
+                needsAdminReview: c.needsAdminReview === true,
+              }
+            : null
+        );
+        if (decision.action !== "reverse") return decision;
+
+        const u = userSnap.data() ?? {};
+        transaction.update(commissionRef, {
+          status: decision.nextStatus,
+          previousStatus: decision.previousStatus,
+          reverseReason: CONVERSION_REVERSAL_REASON,
+          reversedAt: now,
+          needsAdminReview: decision.needsAdminReview,
+        });
+
+        transaction.set(analyticsRef, {
+          affiliateId: affiliateUid,
+          eventType: "conversion_reversal",
+          platform: normalizePlatform(platform ?? source),
+          source: normalizePlatform(platform ?? source),
+          orderId: safeOrderId,
+          buyerId: buyerId || c?.buyerId || null,
+          commissionId: commissionDocId,
+          createdAt: now,
+        });
+
+        transaction.update(userRef, {
+          "stats.conversions": subtractFloored(u.stats?.conversions, 1),
+          "stats.earningsUsd": subtractFloored(u.stats?.earningsUsd, decision.voidedAmountUsd),
+          "earnings.pendingFirstSale": subtractFloored(
+            u.earnings?.pendingFirstSale,
+            decision.voidedAmountUsd
+          ),
+          "earnings.directBonus": subtractFloored(
+            u.earnings?.directBonus,
+            decision.orderAmountUsd
+          ),
+        });
+
+        if (decision.needsAdminReview) {
+          transaction.set(opsRef, {
+            type: "commission_clawback_review",
+            orderId: safeOrderId,
+            commissionId: commissionDocId,
+            affiliateId: affiliateUid,
+            affiliateCode: affiliateId,
+            commissionAmountUsd: decision.commissionAmountUsd,
+            orderAmountUsd: decision.orderAmountUsd,
+            previousStatus: decision.previousStatus,
+            status: "needs_review",
+            acknowledged: false,
+            createdAt: now,
+          });
+        }
+        return decision;
+      });
+
+      if (result.action === "ignore") return ignore(result.reason);
+
+      const duplicate = result.action === "duplicate";
+      return NextResponse.json(
+        {
+          success: true,
+          duplicate,
+          ...(duplicate
+            ? { alreadyExists: true }
+            : { voided: result.nextStatus === "cancelled" }),
+          eventType,
+          eventId: analyticsRef.id,
+          affiliateId: affiliateUid,
+          commissionId: result.commissionId,
+          needsAdminReview: result.needsAdminReview,
+        },
+        { headers: corsHeaders }
+      );
+    } catch (e) {
+      console.error("Failed to record conversion_reversal:", e);
+      return NextResponse.json(
+        { error: "Failed to record conversion reversal", code: "REVERSAL_FAILED" },
+        { status: 500, headers: corsHeaders }
+      );
+    }
   }
 
   if (!affiliateUid) {
@@ -322,7 +450,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!isAuthenticated && xGrewSignature && HMAC_SECRET) {
+    const hmacSecret = getHmacSecret();
+    if (!isAuthenticated && xGrewSignature && hmacSecret) {
       const tsValue = xGrewTimestamp ? Number(xGrewTimestamp) : timestamp;
 
       if (!isTimestampValidSeconds(tsValue)) {
@@ -333,7 +462,7 @@ export async function POST(request: NextRequest) {
       }
 
       const payloadWithTs = { ...body, timestamp: tsValue };
-      if (verifyHmacSignature(payloadWithTs, xGrewSignature, HMAC_SECRET)) {
+      if (verifyHmacSignature(payloadWithTs, xGrewSignature, hmacSecret)) {
         isAuthenticated = true;
       }
     }
@@ -553,6 +682,8 @@ export async function POST(request: NextRequest) {
         "stats.conversions": FieldValue.increment(1),
         "stats.earningsUsd": FieldValue.increment(commissionAmount),
         "earnings.pendingFirstSale": FieldValue.increment(commissionAmount),
+        // Leaderboard sorts on directBonus (all-time attributed order volume)
+        "earnings.directBonus": FieldValue.increment(orderAmountUsd),
       });
 
       return {

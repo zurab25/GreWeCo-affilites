@@ -34,9 +34,9 @@ function LeaderboardSkeleton() {
 }
 
 function formatBonus(idx: number): string | null {
-  if (idx === 0) return "+5% Monthly Bonus";
-  if (idx === 1) return "+3% Monthly Bonus";
-  if (idx === 2) return "+2% Monthly Bonus";
+  if (idx === 0) return "All-time #1";
+  if (idx === 1) return "All-time #2";
+  if (idx === 2) return "All-time #3";
   return null;
 }
 
@@ -50,10 +50,10 @@ function formatVolume(n: number) {
 }
 
 const ACCENTS = [
-  "from-cyan-500/40",
+  "from-[#3DFF8F]/40",
   "from-violet-500/40",
   "from-fuchsia-500/35",
-  "from-cyan-500/25",
+  "from-[#3DFF8F]/25",
   "from-violet-500/25",
 ];
 
@@ -103,8 +103,8 @@ export default function LeaderboardPage() {
         <p className="mt-2 max-w-2xl text-sm text-zinc-500">
           Live rankings from Firestore <code className="text-zinc-600">users</code> where{" "}
           <code className="text-zinc-600">role == &quot;affiliate&quot;</code>, sorted by{" "}
-          <code className="text-zinc-600">earnings.directBonus</code> (monthly direct sales
-          volume).
+          <code className="text-zinc-600">earnings.directBonus</code> (all-time attributed order
+          volume — nothing resets this counter monthly).
         </p>
       </div>
 
@@ -117,7 +117,8 @@ export default function LeaderboardPage() {
             <div>
               <CardTitle className="text-lg">Top affiliates</CardTitle>
               <CardDescription>
-                Higher direct bonus volume ranks you toward seasonal co-marketing unlocks.
+                Ranked by all-time direct sales volume written to{" "}
+                <code className="text-zinc-500">earnings.directBonus</code>.
               </CardDescription>
             </div>
           </div>
@@ -173,12 +174,12 @@ export default function LeaderboardPage() {
                     <div className="flex flex-wrap items-center justify-end gap-2 sm:flex-col sm:items-end md:flex-row">
                       {bonus ? (
                         <span
-                          className="rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.35)]"
+                          className="rounded-full border border-[#3DFF8F]/40 bg-[#3DFF8F]/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#3DFF8F] shadow-[0_0_20px_rgba(61,255,143,0.25)]"
                         >
                           {bonus}
                         </span>
                       ) : null}
-                      <p className="font-mono text-sm tabular-nums text-cyan-300/90">
+                      <p className="font-mono text-sm tabular-nums text-[#3DFF8F]/90">
                         {formatVolume(row.directBonus)}
                       </p>
                     </div>

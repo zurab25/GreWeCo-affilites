@@ -27,13 +27,18 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/AuthContext";
 import { buildArenaJoinUrl } from "@/lib/arena";
 import { ARENA_JOIN_PATH_LABEL } from "@/lib/branding";
-import { fetchClicksAnalyticsGrouped } from "@/lib/clicks-analytics";
+import { type PlatformMetrics } from "@/lib/clicks-analytics";
 import { resolveAffiliateReferralCode } from "@/lib/referral";
 import {
   ARENA_PLATFORM_KEYS,
   ARENA_PLATFORM_LABELS,
   type ArenaPlatformKey,
 } from "@/lib/platforms";
+import {
+  conversionsLabel,
+  earningsLabel,
+  fetchPartnerPerformance,
+} from "@/lib/partner-performance";
 import { getFirebaseClients } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
 
@@ -49,43 +54,58 @@ function AnalyticsSkeleton() {
   );
 }
 
-function MiniSparkline() {
-  return (
-    <svg viewBox="0 0 100 50" className="h-28 w-full text-cyan-400/80" aria-hidden>
-      <polyline
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        points="0,38 10,34 20,30 30,28 40,22 50,24 60,16 70,18 80,12 90,10 100,6"
-      />
-    </svg>
-  );
+function formatUsd(n: number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
 }
 
 type MetricsBlockProps = {
   clicks: number;
   conversions: number;
+  earningsUsd?: number;
+  showEarnings?: boolean;
+  reversals?: number;
+  reviewUsd?: number;
 };
 
-function MetricsBlock({ clicks, conversions }: MetricsBlockProps) {
+function MetricsBlock({
+  clicks,
+  conversions,
+  earningsUsd = 0,
+  showEarnings = false,
+  reversals = 0,
+  reviewUsd = 0,
+}: MetricsBlockProps) {
   const rate =
     clicks > 0 ? Math.round((conversions / clicks) * 1000) / 10 : 0;
   return (
     <div className="space-y-4">
-      <MiniSparkline />
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-cyan-500/20 bg-black/30 px-3 py-2 text-xs">
+      <div
+        className={cn(
+          "grid gap-3",
+          showEarnings ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
+        )}
+      >
+        <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Total clicks</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {clicks.toLocaleString()}
           </p>
+          <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-600">
+            All-time
+          </p>
         </div>
-        <div className="rounded-lg border border-violet-500/20 bg-black/30 px-3 py-2 text-xs">
+        <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
           <p className="text-zinc-500">Conversions</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
             {conversions.toLocaleString()}
+          </p>
+          <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-500">
+            {conversionsLabel(reversals)}
           </p>
         </div>
         <div className="rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs">
@@ -94,6 +114,17 @@ function MetricsBlock({ clicks, conversions }: MetricsBlockProps) {
             {rate}%
           </p>
         </div>
+        {showEarnings ? (
+          <div className="rounded-lg border border-[#3DFF8F]/20 bg-black/30 px-3 py-2 text-xs">
+            <p className="text-zinc-500">Est. earnings</p>
+            <p className="mt-1 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
+              {formatUsd(earningsUsd)}
+            </p>
+            <p className="mt-1 text-[10px] uppercase tracking-wider text-zinc-500">
+              {earningsLabel(reviewUsd)}
+            </p>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -111,11 +142,12 @@ export default function DashboardLinksPage() {
 
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
-  const [byPlatform, setByPlatform] = useState<
-    Awaited<ReturnType<typeof fetchClicksAnalyticsGrouped>>["byPlatform"] | null
-  >(null);
+  const [byPlatform, setByPlatform] = useState<PlatformMetrics | null>(null);
   const [totalClicks, setTotalClicks] = useState(0);
   const [totalConversions, setTotalConversions] = useState(0);
+  const [earningsUsd, setEarningsUsd] = useState(0);
+  const [reversals, setReversals] = useState(0);
+  const [reviewUsd, setReviewUsd] = useState(0);
 
   const refreshAnalytics = useCallback(async () => {
     if (!uid) return;
@@ -127,10 +159,14 @@ export default function DashboardLinksPage() {
     setAnalyticsLoading(true);
     setAnalyticsError(null);
     try {
-      const result = await fetchClicksAnalyticsGrouped(clients.db, uid);
+      // Same source as Overview: clicks_analytics + commissions ledger.
+      const result = await fetchPartnerPerformance(clients.db, uid);
       setByPlatform(result.byPlatform);
-      setTotalClicks(result.totalClicks);
-      setTotalConversions(result.totalConversions);
+      setTotalClicks(result.clicks);
+      setTotalConversions(result.conversions);
+      setEarningsUsd(result.earningsUsd);
+      setReversals(result.reversals);
+      setReviewUsd(result.underReviewUsd);
     } catch (e) {
       console.error(e);
       setAnalyticsError(
@@ -139,6 +175,9 @@ export default function DashboardLinksPage() {
       setByPlatform(null);
       setTotalClicks(0);
       setTotalConversions(0);
+      setEarningsUsd(0);
+      setReversals(0);
+      setReviewUsd(0);
     } finally {
       setAnalyticsLoading(false);
     }
@@ -182,20 +221,20 @@ export default function DashboardLinksPage() {
         <h2 className="mt-2 text-2xl font-semibold text-white">Links & analytics</h2>
         <p className="mt-2 max-w-2xl text-sm text-zinc-500">
           Share your standalone referral code or per-channel Arena join URLs. The same code powers{" "}
-          <code className="font-mono text-zinc-400">aff=</code> on every generated link. Analytics
-          pull from <code className="text-zinc-400">clicks_analytics</code> for your affiliate ID.
+          <code className="font-mono text-zinc-400">aff=</code> on every generated link. Totals match
+          your Overview.
         </p>
       </div>
 
-      <Card className="neon-border-cyan border-cyan-500/20">
+      <Card className="neon-border border-[#3DFF8F]/20">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
-            <Fingerprint className="h-5 w-5 text-cyan-300" aria-hidden />
+            <Fingerprint className="h-5 w-5 text-[#3DFF8F]" aria-hidden />
             Your referral code
           </CardTitle>
           <CardDescription>
             New users can enter this code manually during signup on arena.grew.eco. It is also
-            embedded as <code className="font-mono text-zinc-500">ref</code> in your tracked links
+            embedded as <code className="font-mono text-zinc-500">aff</code> in your tracked links
             below.
           </CardDescription>
         </CardHeader>
@@ -203,7 +242,7 @@ export default function DashboardLinksPage() {
           <Input
             readOnly
             label="Referral code"
-            className="font-mono text-base font-semibold tracking-widest text-cyan-100 sm:flex-1"
+            className="font-mono text-base font-semibold tracking-widest text-[#b8ffd4] sm:flex-1"
             value={
               authLoading
                 ? "Loading…"
@@ -229,10 +268,10 @@ export default function DashboardLinksPage() {
         </CardContent>
       </Card>
 
-      <Card className="border-cyan-500/15">
+      <Card className="border-[#3DFF8F]/15">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <RadioTower className="h-4 w-4 text-cyan-300" aria-hidden />
+            <RadioTower className="h-4 w-4 text-[#3DFF8F]" aria-hidden />
             Multi-channel link generator
           </CardTitle>
           <CardDescription>
@@ -257,7 +296,7 @@ export default function DashboardLinksPage() {
                   className={cn(
                     "rounded-lg border px-3 py-2 text-xs font-medium transition",
                     platform === key
-                      ? "border-cyan-500/40 bg-cyan-500/15 text-white shadow-[0_0_16px_rgba(34,211,238,0.15)]"
+                      ? "border-[#3DFF8F]/40 bg-[#3DFF8F]/15 text-white shadow-[0_0_16px_rgba(61,255,143,0.15)]"
                       : "border-white/10 bg-black/30 text-zinc-400 hover:border-white/20 hover:text-zinc-200"
                   )}
                 >
@@ -290,7 +329,7 @@ export default function DashboardLinksPage() {
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              disabled={!generatedUrl}
+              disabled={!generatedUrl.startsWith("http")}
               onClick={() => void copyToClipboard(generatedUrl, "link")}
               className="gap-2"
             >
@@ -339,11 +378,12 @@ export default function DashboardLinksPage() {
           <Card className="border-white/10">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
-                <LineChart className="h-4 w-4 text-violet-300" aria-hidden />
-                All channels · Firestore
+                <LineChart className="h-4 w-4 text-[#3DFF8F]" aria-hidden />
+                All channels
               </CardTitle>
               <CardDescription>
-                Aggregated clicks and conversions across every tracked source for your UID.
+                All-time clicks, conversions and commission earnings. Refunded orders are
+                excluded from conversions.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -353,6 +393,10 @@ export default function DashboardLinksPage() {
                 <MetricsBlock
                   clicks={totalClicks}
                   conversions={totalConversions}
+                  earningsUsd={earningsUsd}
+                  showEarnings
+                  reversals={reversals}
+                  reviewUsd={reviewUsd}
                 />
               )}
             </CardContent>

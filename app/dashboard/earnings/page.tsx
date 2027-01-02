@@ -56,8 +56,8 @@ function CommissionsSkeleton() {
 
 const STATUS_COLORS: Record<string, string> = {
   pending: "border-amber-500/40 bg-amber-500/10 text-amber-200",
-  approved: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200",
-  paid: "border-green-500/40 bg-green-500/10 text-green-200",
+  approved: "border-[#3DFF8F]/40 bg-[#3DFF8F]/10 text-[#3DFF8F]",
+  paid: "border-emerald-500/40 bg-emerald-500/10 text-emerald-200",
   cancelled: "border-red-500/40 bg-red-500/10 text-red-200",
 };
 
@@ -112,9 +112,9 @@ export default function EarningsPage() {
           Earnings & Payouts
         </h2>
         <p className="mt-2 max-w-2xl text-sm text-zinc-500">
-          Track your commission earnings from referrals. First unit sales earn 10%.
-          Future carbon-credit proceeds (10%) and timber proceeds (5%) are recorded
-          but computed after 8 years.
+          Track commission earnings from Arena referrals. First-sale commission is
+          10% of attributed completed order value. Payouts are reviewed manually and
+          appear as Pending until settled.
         </p>
       </div>
 
@@ -212,6 +212,13 @@ export default function EarningsPage() {
                       >
                         {COMMISSION_STATUS_LABELS[c.status]}
                       </span>
+                      {c.reversed ? (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                          {c.status === "cancelled"
+                            ? "Order refunded"
+                            : "Order refunded · under review"}
+                        </span>
+                      ) : null}
                       <span className="text-xs text-zinc-500">
                         {COMMISSION_TYPE_LABELS[c.commissionType]}
                       </span>
@@ -221,15 +228,18 @@ export default function EarningsPage() {
                       {c.orderId && (
                         <>
                           {" · Order "}
-                          <code className="text-zinc-400">
-                            {c.orderId.slice(0, 8)}…
+                          <code
+                            className="break-all text-zinc-400"
+                            title={c.orderId}
+                          >
+                            {c.orderId}
                           </code>
                         </>
                       )}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <p className="font-mono text-sm font-semibold tabular-nums text-cyan-300">
+                    <p className="font-mono text-sm font-semibold tabular-nums text-[#3DFF8F]">
                       {formatUsd(c.commissionAmountUsd)}
                     </p>
                     <p className="text-xs text-zinc-500">
@@ -243,25 +253,19 @@ export default function EarningsPage() {
         </CardContent>
       </Card>
 
-      <Card className="border-violet-500/15 bg-gradient-to-br from-violet-600/10 to-transparent">
+      <Card className="border-[#3DFF8F]/15 bg-gradient-to-br from-[#3DFF8F]/8 to-transparent">
         <CardHeader>
           <CardTitle className="text-base">Commission Terms</CardTitle>
           <CardDescription className="text-xs leading-relaxed">
-            <strong>First-sale commission:</strong> 10% of the unit sale price,
-            computed immediately when an attributed order is placed.
-            <br />
-            <strong>Carbon-credit proceeds:</strong> 10% of GreWeCo&apos;s share,
-            credited when carbon credits are sold (typically year 8+).
-            <br />
-            <strong>Timber proceeds:</strong> 5% of GreWeCo&apos;s share,
-            credited when timber is harvested and sold (year 8+).
+            <strong>First-sale commission:</strong> 10% of attributed Arena order
+            value when the order status is completed.
             <br />
             <br />
             All payouts are processed manually and appear as &quot;Pending&quot;
             until settled. Contact{" "}
             <a
               href="mailto:contact@grew.eco"
-              className="text-cyan-400 underline-offset-2 hover:underline"
+              className="text-[#3DFF8F] underline-offset-2 hover:underline"
             >
               contact@grew.eco
             </a>{" "}

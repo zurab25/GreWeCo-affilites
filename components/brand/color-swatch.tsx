@@ -25,8 +25,8 @@ export function ColorSwatch({ name, hex }: { name: string; hex: string }) {
       onClick={() => void handleCopy()}
       className={cn(
         "glass-card group flex w-full flex-col overflow-hidden rounded-xl text-left transition",
-        "cursor-pointer hover:ring-2 hover:ring-cyan-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50",
-        copied && "neon-border-cyan ring-2 ring-cyan-500/40"
+        "cursor-pointer hover:ring-2 hover:ring-[#3DFF8F]/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3DFF8F]/50",
+        copied && "neon-border ring-2 ring-[#3DFF8F]/40"
       )}
       aria-label={`Copy ${name} color ${hex} to clipboard`}
     >
@@ -58,7 +58,7 @@ export function ColorSwatch({ name, hex }: { name: string; hex: string }) {
           className={cn(
             "font-mono text-xs",
             isLight ? "text-zinc-400" : "text-zinc-500",
-            copied && "text-cyan-400/90"
+            copied && "text-[#3DFF8F]/90"
           )}
         >
           {copied ? "Copied to clipboard" : hex}
